@@ -1,6 +1,6 @@
 {
-  "appId": "de.foxkiwi.app",
-  "appName": "Fox Kiwi",
+  "appId": "de.foxbrowser.app",
+  "appName": "Fox Browser",
   "webDir": "www",
   "android": { "backgroundColor": "#0c0c0f" }
 }

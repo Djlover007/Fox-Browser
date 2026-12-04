@@ -1,4 +1,4 @@
-package de.foxkiwi.app;
+package de.foxbrowser.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -76,7 +76,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-// Fox Kiwi: echte WebView-Tabs, die ueber der Oberflaeche (HTML) liegen.
+// Fox Browser: echte WebView-Tabs, die ueber der Oberflaeche (HTML) liegen.
 // Die Oberflaeche sagt, wo (setBounds) und welcher Tab sichtbar ist; hier laeuft Laden, Werbeblocker,
 // Downloads, Dunkelmodus, Userscripts, Suche auf der Seite und alles, was nur nativ geht.
 @CapacitorPlugin(name = "Kiwi")
@@ -225,7 +225,7 @@ public class KiwiPlugin extends Plugin {
                 c = (HttpURLConnection) new URL("https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts").openConnection();
                 c.setConnectTimeout(15000);
                 c.setReadTimeout(30000);
-                c.setRequestProperty("User-Agent", "FoxKiwi");
+                c.setRequestProperty("User-Agent", "FoxBrowser");
                 if (c.getResponseCode() != 200) {
                     call.reject("HTTP " + c.getResponseCode());
                     return;
@@ -487,7 +487,7 @@ public class KiwiPlugin extends Plugin {
                 String u = e.getUrl();
                 t.url = u;
                 v.loadDataWithBaseURL(u, errorPage(u, "Verbindung nicht sicher",
-                    "Das Zertifikat der Seite ist ungültig. Fox Kiwi lädt sie zu deinem Schutz nicht."), "text/html", "utf-8", u);
+                    "Das Zertifikat der Seite ist ungültig. Fox Browser lädt sie zu deinem Schutz nicht."), "text/html", "utf-8", u);
             }
         });
 
@@ -968,7 +968,7 @@ public class KiwiPlugin extends Plugin {
         ui(() -> {
             try {
                 ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(ClipData.newPlainText("Fox Kiwi", text));
+                cm.setPrimaryClip(ClipData.newPlainText("Fox Browser", text));
                 call.resolve();
             } catch (Throwable e) {
                 call.reject(String.valueOf(e.getMessage()));

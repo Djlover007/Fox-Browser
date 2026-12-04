@@ -52,11 +52,11 @@ jobs:
           [ -s notes.md ] || echo "- Kleine Verbesserungen und Fehlerbehebungen" > notes.md
           cat notes.md
       - name: APK umbenennen
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk FoxKiwi.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk FoxBrowser.apk
       - name: APK veröffentlichen
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Fox Kiwi ${{ github.run_number }}
+          name: Fox Browser ${{ github.run_number }}
           body_path: notes.md
-          files: FoxKiwi.apk
+          files: FoxBrowser.apk

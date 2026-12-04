@@ -52,7 +52,7 @@ if (!xml.includes('<queries>')) {
 xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity"[^>]*?)android:launchMode="[^"]*"/, '$1android:launchMode="singleTask"');
 if (!/android:launchMode="singleTask"/.test(xml)) xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:launchMode="singleTask"');
 if (!/windowSoftInputMode/.test(xml)) xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:windowSoftInputMode="adjustResize"');
-// Als Standard-Browser waehlbar (http/https) + "Teilen an Fox Kiwi"
+// Als Standard-Browser waehlbar (http/https) + "Teilen an Fox Browser"
 if (!xml.includes('android.intent.category.APP_BROWSER')) {
   const xml2 = xml.replace(/(<activity[^>]*?android:name="\.MainActivity"[\s\S]*?)(<\/activity>)/,
     '$1    <intent-filter>\n' +
@@ -149,4 +149,4 @@ const adaptive =
 fs.mkdirSync(path.join(res, 'mipmap-anydpi-v26'), { recursive: true });
 fs.writeFileSync(path.join(res, 'mipmap-anydpi-v26', 'ic_launcher.xml'), adaptive);
 fs.writeFileSync(path.join(res, 'mipmap-anydpi-v26', 'ic_launcher_round.xml'), adaptive);
-console.log('OK: Fox Kiwi eingerichtet');
+console.log('OK: Fox Browser eingerichtet');

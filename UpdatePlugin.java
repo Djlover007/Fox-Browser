@@ -1,4 +1,4 @@
-package de.foxkiwi.app;
+package de.foxbrowser.app;
 
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -42,7 +42,7 @@ import java.net.URL;
 @CapacitorPlugin(name = "Updater")
 public class UpdatePlugin extends Plugin {
 
-    private static final String ACT_RESULT = "de.foxkiwi.app.INSTALL_RESULT";
+    private static final String ACT_RESULT = "de.foxbrowser.app.INSTALL_RESULT";
     private BroadcastReceiver rx;
 
     private synchronized void registerRx(Context ctx) {
@@ -143,7 +143,7 @@ public class UpdatePlugin extends Plugin {
                     c.setConnectTimeout(15000);
                     c.setReadTimeout(30000);
                     c.setInstanceFollowRedirects(true);
-                    c.setRequestProperty("User-Agent", "FoxKiwi");
+                    c.setRequestProperty("User-Agent", "FoxBrowser");
                     int code = c.getResponseCode();
                     if (code != 200) {
                         call.reject("HTTP " + code);
@@ -217,7 +217,7 @@ public class UpdatePlugin extends Plugin {
                 Signature[] a = ai.signingInfo.getApkContentsSigners();
                 Signature[] b = cur.signingInfo.getApkContentsSigners();
                 if (a != null && b != null && a.length > 0 && b.length > 0 && !a[0].equals(b[0])) {
-                    return "Die Signatur passt nicht zur installierten App. Deinstalliere Fox Kiwi einmal und installiere die neue Version.";
+                    return "Die Signatur passt nicht zur installierten App. Deinstalliere Fox Browser einmal und installiere die neue Version.";
                 }
             }
         } catch (Exception e) {

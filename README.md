@@ -1,4 +1,4 @@
-# Fox Kiwi
+# Fox Browser
 
 Schneller Android-Browser im Fox-Stil, inspiriert von Kiwi Browser. Design by Mr.Fox.
 

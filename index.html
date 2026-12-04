@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Fox Kiwi</title>
+<title>Fox Browser</title>
 <style>
 :root{
   --bg:#f7f5f2; --surface:#ffffff; --surface2:#efebe6; --fg:#17130f; --muted:#6f685f; --line:#e6e0d9;
@@ -222,7 +222,7 @@ button.srow:active{background:var(--surface2)}
 <div class="scrim" id="scrim"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
 <div class="toast" id="toast" role="status"></div>
-<div id="splash" aria-hidden="true"><div class="sp-logo"><svg viewBox="0 0 112 108"><use href="#fox"/></svg></div><b>Fox Kiwi</b><small>Design by <span>Mr.Fox</span></small></div>
+<div id="splash" aria-hidden="true"><div class="sp-logo"><svg viewBox="0 0 112 108"><use href="#fox"/></svg></div><b>Fox Browser</b><small>Design by <span>Mr.Fox</span></small></div>
 
 <script>
 'use strict';
@@ -362,7 +362,7 @@ function renderNewTab(){
   var items=bms.slice(0,8).map(function(b){return [b.title||hostOf(b.url),b.url];});
   if(items.length<4)items=items.concat(DEFAULTS.slice(0,8-items.length));
   n.innerHTML='<div class="nt-logo"><svg viewBox="0 0 112 108"><use href="#fox"/></svg></div>'+
-   '<h1>'+(T.incognito?'Inkognito':'Fox Kiwi')+'</h1>'+
+   '<h1>'+(T.incognito?'Inkognito':'Fox Browser')+'</h1>'+
    (T.incognito?'<p>Verlauf und Cookies dieses Tabs werden nicht gespeichert und sind weg, wenn du alle Inkognito-Tabs schließt.</p>':'')+
    '<button class="nt-search" data-act="focusurl">'+ic('search')+'<span>Suchen oder Adresse eingeben</span></button>'+
    '<div class="dial">'+items.map(function(it){return '<button data-act="open" data-u="'+esc(it[1])+'"><div class="fv">'+favFor(it[1])+'</div><span>'+esc(it[0])+'</span></button>';}).join('')+'</div>';
@@ -418,12 +418,12 @@ async function settingsSheet(){
     '<button class="srow" data-act="hostsupd"><b>Werbeblocker-Liste aktualisieren</b><small>Lädt die große Hosts-Liste von StevenBlack'+(hostsInfo?' · '+hostsInfo:'')+'</small></button>'+
     sw('s_dark','Dunkle Webseiten','Färbt helle Seiten dunkel ein (Bilder und Videos bleiben normal)',set.dark)+
     sw('s_desk','Neue Tabs als Desktop-Seite','Zeigt Webseiten in der großen Ansicht',set.desktop)+
-    '<button class="srow" data-act="defbrowser"><b>Standard-Browser</b><small>Links aus anderen Apps in Fox Kiwi öffnen</small></button>'+
+    '<button class="srow" data-act="defbrowser"><b>Standard-Browser</b><small>Links aus anderen Apps in Fox Browser öffnen</small></button>'+
     '<button class="srow" data-act="clrdata"><b>Cookies und Zwischenspeicher löschen</b><small>Meldet dich auf Webseiten ab</small></button>'+
     (isNative()?'<button class="srow" data-act="upd"><b>App-Update</b><small>'+(appVer?'Version '+appVer.code+' · ':'')+'Tippen zum Prüfen'+(upd?' · Neu: '+upd.ver:'')+'</small></button>'+
     sw('s_upd','Updates automatisch suchen','Die Installation bestätigst du selbst',set.autoUpd):'')+
-    '<div class="srow"><b>Gut zu wissen</b><small>Fox Kiwi nutzt die WebView von Android (Chrome-Technik), aber keine Chrome-Erweiterungen. Dafür gibt es Userscripts im Menü. Downloads kommen in den Ordner „Download“.</small></div>'+
-    '<p class="hint" style="text-align:center">Fox Kiwi · Design by <b style="color:var(--accent)">Mr.Fox</b></p>');
+    '<div class="srow"><b>Gut zu wissen</b><small>Fox Browser nutzt die WebView von Android (Chrome-Technik), aber keine Chrome-Erweiterungen. Dafür gibt es Userscripts im Menü. Downloads kommen in den Ordner „Download“.</small></div>'+
+    '<p class="hint" style="text-align:center">Fox Browser · Design by <b style="color:var(--accent)">Mr.Fox</b></p>');
   function bind(id,fn){var el=$('#'+id);if(el)el.addEventListener('change',function(e){fn(e.target.checked);});}
   bind('s_adblock',function(v){set.adblock=v;saveSet();pushOpts();});
   bind('s_dark',function(v){set.dark=v;saveSet();pushOpts();});
@@ -515,7 +515,7 @@ async function doUpdate(){
   if(!UPL){UPL=true;
     try{UP.addListener('progress',function(e){var a=$('#updP'),b=$('#updB'),p=(e&&e.percent)||0;if(a)a.textContent='Lade … '+p+' %';if(b)b.style.width=p+'%';});}catch(x){}
     try{UP.addListener('installResult',function(e){var st=e&&e.status,m=String((e&&e.message)||'');if(st===0)return;if(st===3){toast('Installation abgebrochen.');return;}
-      var t=(st===7||st===5||/INCOMPATIBLE|signature|CONFLICT/i.test(m))?'Die Signatur passt nicht zur installierten App. Deinstalliere Fox Kiwi einmal und installiere die neueste Version von GitHub von Hand.':st===6?'Auf dem Handy ist zu wenig Speicher frei.':'Die Installation hat nicht geklappt.';
+      var t=(st===7||st===5||/INCOMPATIBLE|signature|CONFLICT/i.test(m))?'Die Signatur passt nicht zur installierten App. Deinstalliere Fox Browser einmal und installiere die neueste Version von GitHub von Hand.':st===6?'Auf dem Handy ist zu wenig Speicher frei.':'Die Installation hat nicht geklappt.';
       openSheet('<h3>Installation fehlgeschlagen</h3><div class="srow"><small style="color:var(--fg)">'+esc(t)+'</small><small>Technisch: '+esc(m.slice(0,160)||('Code '+st))+'</small></div><button class="btn wide" data-act="close">OK</button>');});}catch(x){}
   }
   try{
@@ -525,7 +525,7 @@ async function doUpdate(){
     }
     closeSheet();await UP.install();
   }catch(e){var m=errText(e);closeSheet();
-    if(/permission/i.test(m))toast('Erlaube Fox Kiwi in den Einstellungen „Apps installieren“ und tippe danach nochmal auf App-Update.',6000);
+    if(/permission/i.test(m))toast('Erlaube Fox Browser in den Einstellungen „Apps installieren“ und tippe danach nochmal auf App-Update.',6000);
     else toast('Update fehlgeschlagen: '+m.slice(0,200),6000);}
 }
 

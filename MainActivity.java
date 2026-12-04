@@ -1,4 +1,4 @@
-package de.foxkiwi.app;
+package de.foxbrowser.app;
 
 import android.content.Intent;
 import android.os.Bundle;
