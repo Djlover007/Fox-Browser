@@ -458,9 +458,10 @@ function jsSheet(){
     '<div class="srow"><b>Ergebnis</b><small id="js_o" style="white-space:pre-wrap;word-break:break-all;color:var(--fg)">–</small></div>'+
     '<button class="btn wide" data-act="jsus">Als Userscript für '+esc(host)+' speichern</button>');
 }
+function cleanJs(c){return String(c||'').replace(/^\s*```[a-z]*\s*$/gim,'').replace(/^\s*```\s*/,'').replace(/\s*```\s*$/,'').trim();}
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
 async function runJs(){
-  var code=$('#js_c').value,out=$('#js_o');save('fk-js',code);
+  var code=cleanJs($('#js_c').value),out=$('#js_o');$('#js_c').value=code;save('fk-js',code);
   if(!K||!T||!T.nid){out.textContent='Öffne zuerst eine Seite.';return;}
   if(!/\breturn\b/.test(code)&&/^\s*fetch\s*\(/.test(code))code=code.replace(/^\s*/,'return ');
   var wrap='(function(){window.__fox=undefined;(async function(){\n'+code+'\n})().then(async function(v){try{if(v&&typeof v.text==="function"&&typeof v.status==="number"){v=v.status+" "+(await v.text()).slice(0,800);}window.__fox=JSON.stringify(v===undefined?"Fertig":v);}catch(e){window.__fox=JSON.stringify(String(v));}},function(e){window.__fox=JSON.stringify("Fehler: "+e);});return 1;})()';
@@ -617,7 +618,7 @@ document.addEventListener('click',async function(e){
     case 'updgo':doUpdate();break;
     case 'jsrun':jsSheet();break;
     case 'jsgo':runJs();break;
-    case 'jsus':{var c=$('#js_c').value;if(!c.trim()){toast('Schreibe zuerst Code.');break;}save('fk-js',c);scripts.push({name:'Skript für '+hostOf(T.url),match:'https://'+(function(){try{return new URL(T.url).hostname;}catch(e){return hostOf(T.url);}})()+'/*',code:c,on:true});save('fk-us',scripts);pushScripts();toast('Als Userscript gespeichert. Es läuft nach jedem Laden dieser Seite.',5000);break;}
+    case 'jsus':{var c=cleanJs($('#js_c').value);if(!c.trim()){toast('Schreibe zuerst Code.');break;}save('fk-js',c);scripts.push({name:'Skript für '+hostOf(T.url),match:'https://'+(function(){try{return new URL(T.url).hostname;}catch(e){return hostOf(T.url);}})()+'/*',code:c,on:true});save('fk-us',scripts);pushScripts();toast('Als Userscript gespeichert. Es läuft nach jedem Laden dieser Seite.',5000);break;}
     case 'uslist':usSheet();break;
     case 'usnew':usEdit(-1);break;
     case 'usedit':usEdit(i);break;
