@@ -203,6 +203,7 @@ button.srow:active{background:var(--surface2)}
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
     <symbol id="i-tab" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1"/><path d="M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"/></symbol>
+    <symbol id="i-pip" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="6" rx="1" fill="currentColor"/></symbol>
     <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></symbol>
   </defs>
 </svg>
@@ -265,7 +266,7 @@ var K=plug('Kiwi'), UP=plug('Updater');
 
 /* ================= Daten ================= */
 var ENG={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],google:['Google','https://www.google.com/search?q='],startpage:['Startpage','https://www.startpage.com/do/search?q='],brave:['Brave Search','https://search.brave.com/search?q='],ecosia:['Ecosia','https://www.ecosia.org/search?q='],bing:['Bing','https://www.bing.com/search?q=']};
-var set=Object.assign({engine:'ddg',adblock:true,dark:false,desktop:false,autoUpd:true,theme:'auto',barBottom:false,autohide:false,cookies:true,pull:true,pwOffer:true},load('fk-set',{}));
+var set=Object.assign({engine:'ddg',adblock:true,dark:false,desktop:false,autoUpd:true,theme:'auto',barBottom:false,autohide:false,cookies:true,pull:true,pwOffer:true,autoPip:true},load('fk-set',{}));
 var bms=load('fk-bm',[]), hist=load('fk-hist',[]), scripts=load('fk-us',[]), favs=load('fk-fav',{});
 var DEFAULTS=[['Wikipedia','https://de.wikipedia.org/'],['YouTube','https://m.youtube.com/'],['GitHub','https://github.com/'],['OpenStreetMap','https://www.openstreetmap.org/'],['Wetter','https://wttr.in/'],['Nachrichten','https://www.tagesschau.de/'],['Reddit','https://www.reddit.com/'],['Übersetzer','https://www.deepl.com/translator']];
 function saveSet(){save('fk-set',set);}
@@ -431,7 +432,7 @@ function menuSheet(){
     b('newtab','plus','Neuer Tab')+b('newinc','mask','Inkognito-Tab')+b('bmtoggle','star',isB?'Lesezeichen weg':'Lesezeichen',isB,!cu)+
     b('bmlist','star','Lesezeichen')+b('histlist','clock','Verlauf')+b('dls','down','Downloads')+
     b('find','search','Auf Seite suchen',false,!cu)+b('desk','desk','Desktop-Seite',T&&T.desktop,!cu)+b('darkq','moon','Dunkle Seiten',set.dark)+
-    b('foxload','down','Mit Fox Loader laden',false,!cu)+b('jsrun','code','JS ausführen',false,!cu)+b('share','share','Teilen',false,!cu)+b('copyurl','copy','Link kopieren',false,!cu)+b('uslist','code','Userscripts')+
+    b('pip','pip','Bild-im-Bild',false,!cu)+b('foxload','down','Mit Fox Loader laden',false,!cu)+b('jsrun','code','JS ausführen',false,!cu)+b('share','share','Teilen',false,!cu)+b('copyurl','copy','Link kopieren',false,!cu)+b('uslist','code','Userscripts')+
     '</div><button class="btn wide" data-act="settings">'+ic('gear')+' Einstellungen</button>');
 }
 function bmSheet(){
@@ -458,6 +459,7 @@ async function settingsSheet(){
     sw('s_hide','Leisten beim Scrollen ausblenden','Nach unten wischen versteckt sie, nach oben zeigt sie wieder',set.autohide)+
     sw('s_pw','Passwörter speichern anbieten','Nach einer Anmeldung fragt Fox Browser, ob er die Daten merken soll',set.pwOffer)+
     '<button class="srow" data-act="pwlist"><b>Gespeicherte Passwörter</b><small>Ansehen und löschen, nur mit Fingerabdruck oder Display-Sperre</small></button>'+
+    sw('s_pip','Bild-im-Bild beim Verlassen','Läuft ein Video, spielt es beim Wechsel zum Startbildschirm im kleinen Fenster weiter',set.autoPip)+
     sw('s_dark','Dunkle Webseiten','Färbt helle Seiten dunkel ein (Bilder und Videos bleiben normal)',set.dark)+
     sw('s_desk','Neue Tabs als Desktop-Seite','Zeigt Webseiten in der großen Ansicht',set.desktop)+
     '<button class="srow" data-act="backup"><b>Sichern und wiederherstellen</b><small>Lesezeichen, Verlauf und Userscripts exportieren oder einlesen</small></button>'+
@@ -473,13 +475,14 @@ async function settingsSheet(){
   bind('s_cookies',function(v){set.cookies=v;saveSet();pushOpts();});
   bind('s_pull',function(v){set.pull=v;saveSet();pushOpts();});
   bind('s_pw',function(v){set.pwOffer=v;saveSet();pushOpts();});
+  bind('s_pip',function(v){set.autoPip=v;saveSet();pushOpts();});
   bind('s_dark',function(v){set.dark=v;saveSet();pushOpts();});
   bind('s_bbar',function(v){set.barBottom=v;saveSet();applyBar();});
   bind('s_hide',function(v){set.autohide=v;saveSet();if(!v)showBars();});
   bind('s_desk',function(v){set.desktop=v;saveSet();});
   bind('s_upd',function(v){set.autoUpd=v;saveSet();});
 }
-function pushOpts(){if(K)K.setOptions({adblock:set.adblock,dark:set.dark,cosmetic:true,cookies:set.cookies,pull:set.pull,pwOffer:set.pwOffer});}
+function pushOpts(){if(K)K.setOptions({adblock:set.adblock,dark:set.dark,cosmetic:true,cookies:set.cookies,pull:set.pull,pwOffer:set.pwOffer,autoPip:set.autoPip});}
 
 /* Userscripts */
 function globRe(g){return '^'+String(g||'*').trim().replace(/[.+?^${}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*')+'$';}
@@ -782,6 +785,13 @@ document.addEventListener('click',async function(e){
     case 'bkexp':{var ex=exportData();if(K){try{await K.copy({text:ex});}catch(x){}K.share({url:ex,title:'Fox Browser Sicherung'});toast('In die Zwischenablage kopiert.');}break;}
     case 'bkimp':importData($('#bk_t').value);break;
     case 'perms':toast('Seiten fragen vor jedem Zugriff. Dauerhaft ändern: Android-Einstellungen › Apps › Fox Browser › Berechtigungen.',7000);break;
+    case 'pip':
+      closeSheet();closeFind();urlEl.blur();
+      if(!T||!T.nid||!K)break;
+      await new Promise(function(r){setTimeout(r,250);});
+      try{await K.pip({id:T.nid});}catch(x){var pm=errText(x);
+        toast(/none/.test(pm)?'Auf dieser Seite habe ich kein Video gefunden. Starte das Video und versuche es nochmal.':'Bild-im-Bild geht nicht. Prüfe: Android-Einstellungen › Apps › Fox Browser › Bild-im-Bild erlauben.',6000);}
+      break;
     case 'foxload':closeSheet();if(T&&!isBlank(T))foxLoad(T.url);break;
     case 'hfox':closeSheet();foxLoad(hit.link||hit.img);break;
     case 'jsrun':jsSheet();break;
@@ -847,6 +857,10 @@ listen('note',function(e){toast(e.text||'');});
 listen('intent',function(e){
   var u=e&&e.url?String(e.url).trim():'';if(!u)return;
   var m=u.match(/https?:\/\/\S+/);nav(m?m[0]:u,true);
+});
+listen('pip',function(e){
+  if(e.on){closeSheetNoSync();closeFind();tabsOpen=false;editing=false;document.body.classList.add('inpip');}
+  else{document.body.classList.remove('inpip');renderAll();syncNative();}
 });
 listen('fullscreen',function(e){/* Vollbild-Video liegt komplett ueber der Oberflaeche */});
 listen('back',async function(){

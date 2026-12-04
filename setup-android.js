@@ -59,6 +59,18 @@ if (!xml.includes('<queries>')) {
 // Nur eine Fenster-Instanz, Links von anderen Apps kommen in dieselbe App; Tastatur schiebt die Oberflaeche hoch
 xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity"[^>]*?)android:launchMode="[^"]*"/, '$1android:launchMode="singleTask"');
 if (!/android:launchMode="singleTask"/.test(xml)) xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:launchMode="singleTask"');
+if (!/supportsPictureInPicture/.test(xml)) xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:supportsPictureInPicture="true"\n            android:resizeableActivity="true"');
+{
+  const m = xml.match(/(<activity[^>]*?android:name="\.MainActivity"[^>]*?android:configChanges=")([^"]*)(")/);
+  if (m) {
+    const need = ['screenSize', 'smallestScreenSize', 'screenLayout', 'orientation'];
+    const have = m[2].split('|');
+    need.forEach(n => { if (!have.includes(n)) have.push(n); });
+    xml = xml.replace(m[0], m[1] + have.join('|') + m[3]);
+  } else {
+    xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|navigation"');
+  }
+}
 if (!/windowSoftInputMode/.test(xml)) xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:windowSoftInputMode="adjustResize"');
 // Als Standard-Browser waehlbar (http/https) + "Teilen an Fox Browser"
 if (!xml.includes('android.intent.category.APP_BROWSER')) {

@@ -2,6 +2,7 @@ package de.foxbrowser.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.PictureInPictureParams;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ClipData;
@@ -31,6 +32,7 @@ import android.webkit.MimeTypeMap;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Base64;
+import android.util.Rational;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.ConsoleMessage;
@@ -153,6 +155,7 @@ public class KiwiPlugin extends Plugin {
         int id;
         WebView wv;
         boolean incognito, desktop, error;
+        volatile boolean playing;
         String url = "", title = "";
         int progress;
         String mobileUa;
@@ -169,6 +172,9 @@ public class KiwiPlugin extends Plugin {
     private volatile boolean cookies = true;
     private boolean pull = true;
     private volatile boolean pwOffer = true;
+    private boolean autoPip = true;
+    private boolean inPip = false;
+    private long pipExit = 0;
     private JSONObject pwData;
     private final Map<String, JSONObject> pwPending = new ConcurrentHashMap<>();
     private final Map<String, BlobJob> jobs = new ConcurrentHashMap<>();
@@ -237,6 +243,166 @@ public class KiwiPlugin extends Plugin {
         JSObject o = new JSObject();
         o.put("url", url);
         instance.notifyListeners("intent", o, true);
+    }
+
+    // ---------------------------------------------------------------- Bild-im-Bild
+
+    private static final String PIP_JS =
+        "(function(on){var o=document.getElementById('fox-pip');if(o)o.remove();"
+        + "[].forEach.call(document.querySelectorAll('[data-foxpip],[data-foxpipa]'),function(e){e.removeAttribute('data-foxpip');e.removeAttribute('data-foxpipa')});"
+        + "if(!on)return 'off';"
+        + "function pick(list,vid){var best=null,sc=-1;list.forEach(function(v){var r=v.getBoundingClientRect();var s=r.width*r.height+(vid&&!v.paused?1e9:0);if(s>sc&&r.width>40){sc=s;best=v}});return best}"
+        + "var v=pick([].slice.call(document.querySelectorAll('video')),true),isv=!!v;"
+        + "if(!v)v=pick([].slice.call(document.querySelectorAll('iframe')),false);"
+        + "if(!v)return 'none';var r0=v.getBoundingClientRect();v.setAttribute('data-foxpip','1');"
+        + "for(var a=v.parentElement;a&&a!==document.documentElement;a=a.parentElement)a.setAttribute('data-foxpipa','1');"
+        + "var s=document.createElement('style');s.id='fox-pip';"
+        + "s.textContent='[data-foxpip]{position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;"
+        + "max-width:none!important;max-height:none!important;min-width:0!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important;"
+        + "transform:none!important;margin:0!important;border:0!important}"
+        + "[data-foxpipa]{transform:none!important;filter:none!important;contain:none!important;will-change:auto!important;overflow:visible!important;z-index:2147483647!important}"
+        + "html,body{overflow:hidden!important}';"
+        + "document.documentElement.appendChild(s);"
+        + "if(isv){try{if(v.paused)v.play()}catch(e){}return (v.videoWidth||16)+'x'+(v.videoHeight||9)}"
+        + "return Math.round(r0.width)+'x'+Math.round(r0.height)})";
+
+    class FoxMedia {
+        private final Tab t;
+
+        FoxMedia(Tab t) {
+            this.t = t;
+        }
+
+        @JavascriptInterface
+        public void state(boolean p) {
+            t.playing = p;
+            main.post(() -> updateAutoPip());
+        }
+    }
+
+    private boolean pipSupported() {
+        return Build.VERSION.SDK_INT >= 26 && getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    private PictureInPictureParams pipParams(int w, int h, boolean auto) {
+        if (w <= 0 || h <= 0) {
+            w = 16;
+            h = 9;
+        }
+        double r = (double) w / h;
+        if (r > 2.39) {
+            w = 239;
+            h = 100;
+        } else if (r < 0.42) {
+            w = 42;
+            h = 100;
+        }
+        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(new Rational(w, h));
+        if (Build.VERSION.SDK_INT >= 31) {
+            b.setAutoEnterEnabled(auto);
+            b.setSeamlessResizeEnabled(true);
+        }
+        return b.build();
+    }
+
+    private void updateAutoPip() {
+        if (Build.VERSION.SDK_INT < 31 || !pipSupported()) return;
+        try {
+            Tab t = tabs.get(curId);
+            boolean on = autoPip && t != null && t.playing && customView == null;
+            getActivity().setPictureInPictureParams(pipParams(16, 9, on));
+        } catch (Throwable e) {
+            // egal
+        }
+    }
+
+    private void applyPipLayout(boolean on) {
+        Tab t = tabs.get(curId);
+        if (t == null) return;
+        if (on) {
+            t.holder.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            t.holder.setVisibility(View.VISIBLE);
+            t.holder.setEnabled(false);
+            if (customView == null) t.wv.evaluateJavascript(PIP_JS + "(true)", null);
+        } else {
+            t.wv.evaluateJavascript(PIP_JS + "(false)", null);
+            t.holder.setEnabled(pull);
+            place(t);
+            applyVisibility();
+        }
+    }
+
+    static void onPip(boolean on) {
+        if (instance == null) return;
+        instance.inPip = on;
+        if (!on) instance.pipExit = System.currentTimeMillis();
+        instance.applyPipLayout(on);
+        JSObject o = new JSObject();
+        o.put("on", on);
+        instance.notifyListeners("pip", o);
+    }
+
+    // Unter Android 12 gibt es kein automatisches Bild-im-Bild: beim Verlassen selbst starten
+    static void onLeave(Activity a) {
+        if (instance == null || Build.VERSION.SDK_INT >= 31 || !instance.autoPip || !instance.pipSupported()) return;
+        Tab t = instance.tabs.get(instance.curId);
+        if (t == null || !t.playing) return;
+        try {
+            a.enterPictureInPictureMode(instance.pipParams(16, 9, false));
+        } catch (Throwable e) {
+            // egal
+        }
+    }
+
+    // Bild-im-Bild-Fenster weggewischt: Video anhalten
+    static void onStopped() {
+        if (instance == null || System.currentTimeMillis() - instance.pipExit > 2000) return;
+        Tab t = instance.tabs.get(instance.curId);
+        if (t != null) t.wv.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){try{v.pause()}catch(e){}})", null);
+    }
+
+    @PluginMethod
+    public void pip(final PluginCall call) {
+        final int id = call.getInt("id", -1);
+        ui(() -> {
+            if (!pipSupported()) {
+                call.reject("unsupported");
+                return;
+            }
+            Tab t = tabs.get(id);
+            if (t == null) {
+                call.reject("none");
+                return;
+            }
+            curId = id;
+            t.holder.setVisibility(View.VISIBLE);
+            t.wv.evaluateJavascript(PIP_JS + "(true)", v -> {
+                String r = v == null ? "" : v.replace("\"", "");
+                if (r.equals("none") || r.isEmpty() || r.equals("null")) {
+                    t.wv.evaluateJavascript(PIP_JS + "(false)", null);
+                    applyVisibility();
+                    call.reject("none");
+                    return;
+                }
+                int w = 16, h = 9;
+                try {
+                    String[] p = r.split("x");
+                    w = Integer.parseInt(p[0]);
+                    h = Integer.parseInt(p[1]);
+                } catch (Throwable e) {
+                    // 16:9
+                }
+                try {
+                    boolean ok = getActivity().enterPictureInPictureMode(pipParams(w, h, false));
+                    if (ok) call.resolve();
+                    else call.reject("unsupported");
+                } catch (Throwable e) {
+                    t.wv.evaluateJavascript(PIP_JS + "(false)", null);
+                    applyVisibility();
+                    call.reject("unsupported");
+                }
+            });
+        });
     }
 
     static void onBack(Activity a) {
@@ -492,6 +658,11 @@ public class KiwiPlugin extends Plugin {
         sb.append("document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target&&e.target.type==='password')grab(e.target.form)},true);");
         sb.append("document.addEventListener('focusin',function(e){var i=e.target;if(i&&i.matches&&(i.type==='password'||i.matches(UQ))&&typeof FoxPw!=='undefined')FoxPw.focus()},true);");
         sb.append("}catch(e){}");
+        // Bild-im-Bild: melden, ob ein Video laeuft
+        sb.append("try{function ms(p){try{if(typeof FoxMedia!=='undefined')FoxMedia.state(p)}catch(x){}}");
+        sb.append("document.addEventListener('play',function(e){if(e.target&&e.target.tagName==='VIDEO')ms(true)},true);");
+        sb.append("document.addEventListener('pause',function(e){if(e.target&&e.target.tagName==='VIDEO')ms(false)},true);");
+        sb.append("document.addEventListener('ended',function(e){if(e.target&&e.target.tagName==='VIDEO')ms(false)},true);}catch(e){}");
         sb.append("})();");
         return sb.toString();
     }
@@ -1283,6 +1454,7 @@ public class KiwiPlugin extends Plugin {
         });
         wv.addJavascriptInterface(foxBlob, "FoxBlob");
         wv.addJavascriptInterface(new FoxPw(t), "FoxPw");
+        wv.addJavascriptInterface(new FoxMedia(t), "FoxMedia");
 
         wv.setOnLongClickListener(v -> {
             WebView.HitTestResult h = wv.getHitTestResult();
@@ -1440,6 +1612,7 @@ public class KiwiPlugin extends Plugin {
         ui(() -> {
             curId = id;
             applyVisibility();
+            updateAutoPip();
             call.resolve();
         });
     }
@@ -1566,6 +1739,8 @@ public class KiwiPlugin extends Plugin {
         final boolean ck = Boolean.TRUE.equals(call.getBoolean("cookies", true));
         final boolean pl = Boolean.TRUE.equals(call.getBoolean("pull", true));
         pwOffer = !Boolean.FALSE.equals(call.getBoolean("pwOffer", true));
+        autoPip = !Boolean.FALSE.equals(call.getBoolean("autoPip", true));
+        main.post(this::updateAutoPip);
         ui(() -> {
             boolean scr = ab != adblock || cs != cosmetic || ck != cookies;
             adblock = ab;

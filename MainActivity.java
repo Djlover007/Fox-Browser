@@ -1,6 +1,7 @@
 package de.foxbrowser.app;
 
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Bundle;
 
 import androidx.activity.OnBackPressedCallback;
@@ -21,6 +22,24 @@ public class MainActivity extends BridgeActivity {
             }
         });
         KiwiPlugin.deliver(getIntent());
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        KiwiPlugin.onLeave(this);
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        KiwiPlugin.onPip(isInPictureInPictureMode);
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        KiwiPlugin.onStopped();
     }
 
     @Override
