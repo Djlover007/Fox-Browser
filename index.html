@@ -468,14 +468,32 @@ function backupSheet(){
   openSheet('<h3>Sichern und wiederherstellen</h3>'+
     '<button class="btn pri wide" data-act="bkexp">'+ic('share')+' Exportieren (kopieren und teilen)</button>'+
     '<p class="hint">Der Export enthält Lesezeichen, die letzten 300 Verlaufseinträge und deine Userscripts als Text. Speichere ihn zum Beispiel in einer Notiz.</p>'+
-    '<textarea id="bk_t" placeholder="Zum Wiederherstellen hier die gesicherten Daten einfügen" spellcheck="false" aria-label="Sicherung"></textarea>'+
+    '<div class="srow"><b>Lesezeichen aus Kiwi, Chrome oder Firefox</b><small>Wähle die exportierte Lesezeichen-Datei (.html) oder füge den Text darunter ein. Auch eine einfache Liste mit Links geht.</small><input type="file" id="bk_f" accept=".html,.htm,.txt,.json,text/html,text/plain,application/json" aria-label="Datei wählen"></div>'+
+    '<textarea id="bk_t" placeholder="Hier gesicherte Daten oder Links einfügen" spellcheck="false" aria-label="Sicherung"></textarea>'+
     '<button class="btn wide" data-act="bkimp">Einlesen</button>');
 }
+document.addEventListener('change',function(e){
+  if(e.target&&e.target.id==='bk_f'&&e.target.files&&e.target.files[0]){
+    var r=new FileReader();r.onload=function(){$('#bk_t').value=String(r.result||'');toast('Datei geladen. Tippe auf „Einlesen“.');};r.onerror=function(){toast('Die Datei lässt sich nicht lesen.');};r.readAsText(e.target.files[0]);
+  }
+});
 function exportData(){return JSON.stringify({fox:'browser',v:1,bms:bms,hist:hist.slice(0,300),scripts:scripts});}
 function importData(txt){
-  var d;try{d=JSON.parse(String(txt||'').trim());}catch(e){toast('Das sind keine gültigen Daten.');return;}
-  if(!d||d.fox!=='browser'){toast('Das sind keine Fox-Browser-Daten.');return;}
+  txt=String(txt||'').trim();
+  if(!txt){toast('Füge zuerst Daten ein oder wähle eine Datei.');return;}
+  var d=null;try{d=JSON.parse(txt);}catch(e){}
   var n=0;
+  if(!d||d.fox!=='browser'){
+    /* Lesezeichen-Datei (HTML von Kiwi, Chrome, Firefox ...) oder einfache Linkliste */
+    var found=[],m,re=/<a\s[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    while((m=re.exec(txt))){if(/^https?:\/\//i.test(m[1]))found.push({url:m[1].replace(/&amp;/g,'&'),title:m[2].replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&#39;|&#x27;/g,"'").replace(/&quot;/g,'"').trim()});}
+    if(!found.length){(txt.match(/https?:\/\/[^\s"'<>]+/g)||[]).forEach(function(u){found.push({url:u,title:''});});}
+    if(!found.length){toast('Darin habe ich keine Links gefunden.');return;}
+    found.forEach(function(b){if(!bms.some(function(x){return x.url===b.url;})){bms.push({url:b.url,title:b.title||hostOf(b.url)});n++;}});
+    save('fk-bm',bms);renderNewTab();
+    toast(n+' Lesezeichen übernommen ('+(found.length-n)+' schon vorhanden).',4500);
+    return;
+  }
   (d.bms||[]).forEach(function(b){if(b&&b.url&&!bms.some(function(x){return x.url===b.url;})){bms.push({url:String(b.url),title:String(b.title||'')});n++;}});
   (d.scripts||[]).forEach(function(s){if(s&&s.code&&!scripts.some(function(x){return x.name===s.name&&x.code===s.code;})){scripts.push({name:String(s.name||'Userscript'),match:String(s.match||'*'),code:String(s.code),on:s.on!==false});n++;}});
   var seen={};hist.forEach(function(h){seen[h.url]=1;});
