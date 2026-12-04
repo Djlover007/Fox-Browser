@@ -395,7 +395,7 @@ function menuSheet(){
     b('newtab','plus','Neuer Tab')+b('newinc','mask','Inkognito-Tab')+b('bmtoggle','star',isB?'Lesezeichen weg':'Lesezeichen',isB,!cu)+
     b('bmlist','star','Lesezeichen')+b('histlist','clock','Verlauf')+b('dls','down','Downloads')+
     b('find','search','Auf Seite suchen',false,!cu)+b('desk','desk','Desktop-Seite',T&&T.desktop,!cu)+b('darkq','moon','Dunkle Seiten',set.dark)+
-    b('share','share','Teilen',false,!cu)+b('copyurl','copy','Link kopieren',false,!cu)+b('uslist','code','Userscripts')+
+    b('jsrun','code','JS ausführen',false,!cu)+b('share','share','Teilen',false,!cu)+b('copyurl','copy','Link kopieren',false,!cu)+b('uslist','code','Userscripts')+
     '</div><button class="btn wide" data-act="settings">'+ic('gear')+' Einstellungen</button>');
 }
 function bmSheet(){
@@ -447,6 +447,35 @@ function usEdit(i){
     '<input type="text" id="us_m" placeholder="Seiten, z. B. https://*.example.com/*" value="'+esc(s.match)+'" aria-label="Seiten-Muster">'+
     '<textarea id="us_c" placeholder="document.body.style.fontSize=\'18px\';" aria-label="Code" spellcheck="false">'+esc(s.code)+'</textarea>'+
     '<button class="btn pri wide" data-act="ussave" data-i="'+i+'">Speichern</button>'+(i>=0?'<button class="btn wide" data-act="usdel" data-i="'+i+'">Löschen</button>':''));
+}
+
+/* JS ausfuehren (wie die Konsole in den Entwicklertools) */
+function jsSheet(){
+  var host=T?hostOf(T.url):'';
+  openSheet('<h3>JavaScript ausführen</h3><p class="hint">Läuft in der offenen Seite ('+esc(host)+'), mit deren Cookies. Du kannst <code>await</code> und <code>return</code> nutzen. Ein einzelnes <code>fetch(…)</code> zeigt Status und Antwort an.</p>'+
+    '<textarea id="js_c" placeholder="fetch(\'/api\', {method:\'POST\'})" spellcheck="false" aria-label="JavaScript">'+esc(load('fk-js',''))+'</textarea>'+
+    '<button class="btn pri wide" data-act="jsgo">Ausführen</button>'+
+    '<div class="srow"><b>Ergebnis</b><small id="js_o" style="white-space:pre-wrap;word-break:break-all;color:var(--fg)">–</small></div>'+
+    '<button class="btn wide" data-act="jsus">Als Userscript für '+esc(host)+' speichern</button>');
+}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+async function runJs(){
+  var code=$('#js_c').value,out=$('#js_o');save('fk-js',code);
+  if(!K||!T||!T.nid){out.textContent='Öffne zuerst eine Seite.';return;}
+  if(!/\breturn\b/.test(code)&&/^\s*fetch\s*\(/.test(code))code=code.replace(/^\s*/,'return ');
+  var wrap='(function(){window.__fox=undefined;(async function(){\n'+code+'\n})().then(async function(v){try{if(v&&typeof v.text==="function"&&typeof v.status==="number"){v=v.status+" "+(await v.text()).slice(0,800);}window.__fox=JSON.stringify(v===undefined?"Fertig":v);}catch(e){window.__fox=JSON.stringify(String(v));}},function(e){window.__fox=JSON.stringify("Fehler: "+e);});return 1;})()';
+  out.textContent='Läuft …';
+  try{
+    await K.evalJs({id:T.nid,code:wrap});
+    for(var i=0;i<30;i++){
+      await sleep(400);
+      var r=await K.evalJs({id:T.nid,code:'window.__fox'});
+      if(r.value&&r.value!=='null'&&r.value!=='undefined'){
+        var v=r.value;try{v=JSON.parse(v);}catch(e){}try{v=JSON.parse(v);}catch(e){}
+        out.textContent=typeof v==='string'?v:JSON.stringify(v,null,1);return;}
+    }
+    out.textContent='Keine Antwort nach 12 Sekunden (die Anfrage kann trotzdem gelaufen sein).';
+  }catch(e){out.textContent='Fehler: '+errText(e);}
 }
 
 /* Link lange gedrückt */
@@ -586,6 +615,9 @@ document.addEventListener('click',async function(e){
     case 'clrdata':if(K){await K.clearData({cookies:true});toast('Cookies und Zwischenspeicher gelöscht.');}break;
     case 'upd':checkUpdate(true);break;
     case 'updgo':doUpdate();break;
+    case 'jsrun':jsSheet();break;
+    case 'jsgo':runJs();break;
+    case 'jsus':{var c=$('#js_c').value;if(!c.trim()){toast('Schreibe zuerst Code.');break;}save('fk-js',c);scripts.push({name:'Skript für '+hostOf(T.url),match:'https://'+(function(){try{return new URL(T.url).hostname;}catch(e){return hostOf(T.url);}})()+'/*',code:c,on:true});save('fk-us',scripts);pushScripts();toast('Als Userscript gespeichert. Es läuft nach jedem Laden dieser Seite.',5000);break;}
     case 'uslist':usSheet();break;
     case 'usnew':usEdit(-1);break;
     case 'usedit':usEdit(i);break;

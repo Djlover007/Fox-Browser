@@ -927,6 +927,25 @@ public class KiwiPlugin extends Plugin {
         });
     }
 
+    // JavaScript im aktuellen Tab ausfuehren (Konsole). Liefert den Rueckgabewert als JSON-Text.
+    @PluginMethod
+    public void evalJs(final PluginCall call) {
+        final int id = call.getInt("id", -1);
+        final String code = call.getString("code", "");
+        ui(() -> {
+            Tab t = tabs.get(id);
+            if (t == null) {
+                call.reject("Kein Tab offen");
+                return;
+            }
+            t.wv.evaluateJavascript(code, v -> {
+                JSObject o = new JSObject();
+                o.put("value", v == null ? "" : v);
+                call.resolve(o);
+            });
+        });
+    }
+
     @PluginMethod
     public void share(PluginCall call) {
         try {
