@@ -8,6 +8,9 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -19,6 +22,10 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.os.Parcel;
+import android.provider.MediaStore;
+import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -48,7 +55,9 @@ import android.widget.FrameLayout;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.core.content.ContextCompat;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.webkit.ProfileStore;
+import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -77,6 +86,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.io.OutputStream;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 // Fox Browser: echte WebView-Tabs, die ueber der Oberflaeche (HTML) liegen.
@@ -101,7 +113,33 @@ public class KiwiPlugin extends Plugin {
         "analytics.tiktok.com", "ads.tiktok.com", "bat.bing.com", "clarity.ms", "fullstory.com", "segment.io"
     };
 
+    // Werbeflaechen, die nach dem Blocken leer stehen bleiben
+    private static final String COSMETIC_ADS =
+        "ins.adsbygoogle,[id^='google_ads_'],[id^='div-gpt-ad'],[id*='taboola'],[class*='taboola'],[id^='outbrain'],.OUTBRAIN,"
+        + ".ad-slot,.ad-container,.ad-wrapper,.ad-banner,.adsbox,.advertisement,.adsbygoogle,[data-ad-slot],[data-google-query-id],"
+        + "[aria-label='Advertisement'],[aria-label='Anzeige'],[aria-label='Werbung'],iframe[src*='doubleclick.net'],"
+        + "iframe[src*='googlesyndication'],amp-ad,amp-embed[type='taboola'],[id^='ad-slot'],[id^='adslot'],.sticky-ad,.ad-sticky";
+    // Bekannte Cookie-Banner (Consent-Tools)
+    private static final String COSMETIC_COOKIES =
+        "#onetrust-consent-sdk,#onetrust-banner-sdk,#CybotCookiebotDialog,#CybotCookiebotDialogBodyUnderlay,#usercentrics-root,"
+        + "#usercentrics-cmp-ui,.fc-consent-root,[id^='sp_message_container'],.qc-cmp2-container,#qc-cmp2-container,#didomi-host,"
+        + "#didomi-popup,.cc-window,.cc-banner,#cookie-notice,#cookie-law-info-bar,#cmpbox,#cmpbox2,.cmpboxBG,#truste-consent-track,"
+        + ".truste_box_overlay,.truste_overlay,#gdpr-consent-tool-wrapper,.cookie-banner,#cookie-banner,.cookieconsent,#cookieConsent,"
+        + "#CookieConsent,.consent-banner,#consent-banner,.cky-consent-container,.cky-overlay,#moove_gdpr_cookie_info_bar,"
+        + ".osano-cm-window,#iubenda-cs-banner,.klaro,#BorlabsCookieBox,#borlabs-cookie,.borlabs-cookie,#tarteaucitronRoot,"
+        + "#uc-banner-modal,.uc-banner-content,#cmp-app-container,.sp-message-open-overlay";
+
+    static class BlobJob {
+        String name, mime;
+        OutputStream out;
+        Uri uri;
+        File file;
+        long size;
+    }
+
     static class Tab {
+        SwipeRefreshLayout holder;
+        ScriptHandler startScript;
         int id;
         WebView wv;
         boolean incognito, desktop, error;
@@ -117,6 +155,10 @@ public class KiwiPlugin extends Plugin {
     private boolean shown = true;
     private volatile boolean adblock = true;
     private boolean dark = false;
+    private volatile boolean cosmetic = true;
+    private volatile boolean cookies = true;
+    private boolean pull = true;
+    private final Map<String, BlobJob> jobs = new ConcurrentHashMap<>();
     private volatile Set<String> blocked = new HashSet<>();
     private JSONArray scripts = new JSONArray();
     private ValueCallback<Uri[]> fileCb;
@@ -307,13 +349,13 @@ public class KiwiPlugin extends Plugin {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.max(1, bw), Math.max(1, bh));
         lp.leftMargin = bx;
         lp.topMargin = by;
-        t.wv.setLayoutParams(lp);
+        t.holder.setLayoutParams(lp);
     }
 
     private void applyVisibility() {
         for (Tab t : tabs.values()) {
             boolean on = shown && t.id == curId && customView == null;
-            t.wv.setVisibility(on ? View.VISIBLE : View.GONE);
+            t.holder.setVisibility(on ? View.VISIBLE : View.GONE);
             if (t.id == curId) t.wv.onResume();
             else t.wv.onPause();
         }
@@ -402,6 +444,202 @@ public class KiwiPlugin extends Plugin {
             + "</small></p><a href=\"" + u + "\">Erneut versuchen</a></body></html>";
     }
 
+    // Laeuft vor der Seite: Blob-Links nicht zu frueh freigeben, Dateinamen merken, Werbeflaechen und Cookie-Banner ausblenden.
+    private String startScript() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("(function(){if(window.__foxStart)return;window.__foxStart=1;");
+        sb.append("try{var R=URL.revokeObjectURL;URL.revokeObjectURL=function(u){setTimeout(function(){try{R.call(URL,u)}catch(e){}},120000)};}catch(e){}");
+        sb.append("try{var C=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){try{if(this.download)window.__foxDlName=this.download}catch(e){}return C.apply(this,arguments)};}catch(e){}");
+        sb.append("document.addEventListener('click',function(e){try{var a=e.target.closest&&e.target.closest('a[download]');if(a)window.__foxDlName=a.getAttribute('download')||''}catch(x){}},true);");
+        StringBuilder css = new StringBuilder();
+        if (adblock && cosmetic) css.append(COSMETIC_ADS).append("{display:none!important}");
+        if (cookies) css.append(COSMETIC_COOKIES).append("{display:none!important}");
+        if (css.length() > 0) {
+            sb.append("var css=").append(JSONObject.quote(css.toString())).append(";");
+            sb.append("function add(){try{if(document.getElementById('fox-cos'))return;var s=document.createElement('style');s.id='fox-cos';s.textContent=css;(document.head||document.documentElement).appendChild(s)}catch(e){}}");
+            sb.append("add();document.addEventListener('DOMContentLoaded',add);");
+        }
+        if (cookies) {
+            sb.append("var CK=").append(JSONObject.quote(COSMETIC_COOKIES)).append(";");
+            sb.append("function unl(){try{if(document.querySelector(CK)){['html','body'].forEach(function(t){var e=document.querySelector(t);if(e)e.style.setProperty('overflow','auto','important')});");
+            sb.append("if(document.body)document.body.classList.remove('modal-open','no-scroll','sp-message-open','overflow-hidden')}}catch(e){}}");
+            sb.append("[800,2000,4000,8000].forEach(function(t){setTimeout(unl,t)});");
+        }
+        sb.append("})();");
+        return sb.toString();
+    }
+
+    private void installStartScript(Tab t) {
+        try {
+            if (t.startScript != null) {
+                t.startScript.remove();
+                t.startScript = null;
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                Set<String> all = new HashSet<>();
+                all.add("*");
+                t.startScript = WebViewCompat.addDocumentStartJavaScript(t.wv, startScript(), all);
+            }
+        } catch (Throwable e) {
+            t.startScript = null;
+        }
+    }
+
+    // Holt eine blob:/data:-Datei aus der Seite und schreibt sie in Teilen nach "Download".
+    private void blobDownload(Tab t, String url, String cd, String mime) {
+        String token = UUID.randomUUID().toString();
+        BlobJob job = new BlobJob();
+        job.name = URLUtil.guessFileName(url, cd, mime);
+        job.mime = mime == null ? "" : mime;
+        jobs.put(token, job);
+        String js = "(function(u,tk,nm){fetch(u).then(function(r){return r.blob()}).then(function(b){"
+            + "var n=window.__foxDlName||nm;window.__foxDlName='';if(!FoxBlob.start(tk,n,b.type||''))throw 'start';"
+            + "var CH=393216,pos=0;function next(){if(pos>=b.size){FoxBlob.end(tk,true,'');return;}"
+            + "var fr=new FileReader();fr.onload=function(){var s=String(fr.result);if(!FoxBlob.chunk(tk,s.substring(s.indexOf(',')+1))){FoxBlob.end(tk,false,'Schreibfehler');return;}pos+=CH;next();};"
+            + "fr.onerror=function(){FoxBlob.end(tk,false,'Lesefehler')};fr.readAsDataURL(b.slice(pos,pos+CH));}next();"
+            + "}).catch(function(e){FoxBlob.end(tk,false,String(e))})})("
+            + JSONObject.quote(url) + "," + JSONObject.quote(token) + "," + JSONObject.quote(job.name) + ")";
+        t.wv.evaluateJavascript(js, null);
+        JSObject o = new JSObject();
+        o.put("name", job.name);
+        o.put("blob", true);
+        notifyListeners("download", o);
+    }
+
+    private static String safeName(String n) {
+        n = n == null ? "" : n.replaceAll("[\\\\/:*?\"<>|\\n\\r]", "_").trim();
+        return n.isEmpty() ? "download" : n;
+    }
+
+    class FoxBlob {
+        @JavascriptInterface
+        public boolean start(String token, String name, String mime) {
+            BlobJob job = jobs.get(token);
+            if (job == null || job.out != null) return false;
+            try {
+                String n = safeName(name == null || name.isEmpty() ? job.name : name);
+                String m = mime == null || mime.isEmpty() ? job.mime : mime;
+                if (n.indexOf('.') < 0 && m != null && !m.isEmpty()) {
+                    String ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(m);
+                    if (ext != null) n = n + "." + ext;
+                }
+                job.name = n;
+                job.mime = m == null || m.isEmpty() ? "application/octet-stream" : m;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentResolver cr = getContext().getContentResolver();
+                    ContentValues cv = new ContentValues();
+                    cv.put(MediaStore.MediaColumns.DISPLAY_NAME, n);
+                    cv.put(MediaStore.MediaColumns.MIME_TYPE, job.mime);
+                    cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                    job.uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (job.uri == null) return false;
+                    job.out = cr.openOutputStream(job.uri);
+                } else {
+                    File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    try {
+                        dir.mkdirs();
+                        job.file = unique(dir, n);
+                        job.out = new FileOutputStream(job.file);
+                    } catch (Throwable e) {
+                        dir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                        dir.mkdirs();
+                        job.file = unique(dir, n);
+                        job.out = new FileOutputStream(job.file);
+                    }
+                }
+                return job.out != null;
+            } catch (Throwable e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean chunk(String token, String b64) {
+            BlobJob job = jobs.get(token);
+            if (job == null || job.out == null) return false;
+            try {
+                byte[] d = Base64.decode(b64, Base64.DEFAULT);
+                job.out.write(d);
+                job.size += d.length;
+                return true;
+            } catch (Throwable e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void end(String token, boolean ok, String err) {
+            BlobJob job = jobs.remove(token);
+            if (job == null) return;
+            JSObject o = new JSObject();
+            try {
+                if (job.out != null) job.out.close();
+            } catch (Throwable e) {
+                ok = false;
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= 29 && job.uri != null) {
+                    ContentResolver cr = getContext().getContentResolver();
+                    if (ok) {
+                        ContentValues cv = new ContentValues();
+                        cv.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                        cr.update(job.uri, cv, null, null);
+                    } else {
+                        cr.delete(job.uri, null, null);
+                    }
+                } else if (!ok && job.file != null) {
+                    job.file.delete();
+                }
+            } catch (Throwable e) {
+                // egal
+            }
+            if (ok) {
+                o.put("done", job.name);
+                o.put("size", job.size);
+            } else {
+                o.put("error", "Download fehlgeschlagen: " + (err == null || err.isEmpty() ? "unbekannt" : err));
+            }
+            notifyListeners("download", o);
+        }
+    }
+
+    private static File unique(File dir, String n) {
+        File f = new File(dir, n);
+        int dot = n.lastIndexOf('.');
+        String base = dot > 0 ? n.substring(0, dot) : n, ext = dot > 0 ? n.substring(dot) : "";
+        for (int i = 1; f.exists() && i < 999; i++) f = new File(dir, base + " (" + i + ")" + ext);
+        return f;
+    }
+
+    private final FoxBlob foxBlob = new FoxBlob();
+
+    private File stateFile(String key) {
+        File d = new File(getContext().getFilesDir(), "tabs");
+        d.mkdirs();
+        return new File(d, key.replaceAll("[^0-9a-zA-Z_-]", "") + ".bin");
+    }
+
+    private boolean restoreFrom(Tab t, String key) {
+        try {
+            File f = stateFile(key);
+            if (!f.exists() || f.length() == 0 || f.length() > 8_000_000) return false;
+            byte[] d = new byte[(int) f.length()];
+            FileInputStream in = new FileInputStream(f);
+            int off = 0, n;
+            while (off < d.length && (n = in.read(d, off, d.length - off)) > 0) off += n;
+            in.close();
+            Parcel p = Parcel.obtain();
+            p.unmarshall(d, 0, off);
+            p.setDataPosition(0);
+            Bundle b = p.readBundle(getClass().getClassLoader());
+            p.recycle();
+            return b != null && t.wv.restoreState(b) != null;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     private Tab createTab(boolean incognito, boolean desktop) {
         final Tab t = new Tab();
         t.id = nextId++;
@@ -469,12 +707,14 @@ public class KiwiPlugin extends Plugin {
 
             @Override
             public void onPageCommitVisible(WebView v, String url) {
+                if (t.startScript == null) v.evaluateJavascript(startScript(), null);
                 if (dark) injectDark(v, true);
             }
 
             @Override
             public void onPageFinished(WebView v, String url) {
                 t.progress = 100;
+                if (t.holder != null) t.holder.setRefreshing(false);
                 if (!t.error) t.url = url;
                 if (dark) injectDark(v, true);
                 if (!t.error && url != null && url.startsWith("http")) runScripts(v, url);
@@ -699,7 +939,11 @@ public class KiwiPlugin extends Plugin {
             }
         });
 
-        wv.setDownloadListener((url, ua, cd, mime, len) -> startDownload(url, ua, cd, mime));
+        wv.setDownloadListener((url, ua, cd, mime, len) -> {
+            if (url != null && (url.startsWith("blob:") || url.startsWith("data:"))) blobDownload(t, url, cd, mime);
+            else startDownload(url, ua, cd, mime);
+        });
+        wv.addJavascriptInterface(foxBlob, "FoxBlob");
 
         wv.setOnLongClickListener(v -> {
             WebView.HitTestResult h = wv.getHitTestResult();
@@ -749,8 +993,16 @@ public class KiwiPlugin extends Plugin {
             notifyListeners("found", o);
         });
 
-        wv.setVisibility(View.GONE);
-        box().addView(wv);
+        installStartScript(t);
+        SwipeRefreshLayout sr = new SwipeRefreshLayout(getContext());
+        sr.setColorSchemeColors(0xFFE8640C);
+        sr.setEnabled(pull);
+        sr.setOnRefreshListener(() -> wv.reload());
+        sr.setOnChildScrollUpCallback((parent, child) -> wv.getScrollY() > 0);
+        sr.addView(wv, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        t.holder = sr;
+        sr.setVisibility(View.GONE);
+        box().addView(sr);
         place(t);
         tabs.put(t.id, t);
         return t;
@@ -823,12 +1075,16 @@ public class KiwiPlugin extends Plugin {
         final boolean inc = Boolean.TRUE.equals(call.getBoolean("incognito", false));
         final boolean desk = Boolean.TRUE.equals(call.getBoolean("desktop", false));
         final String url = call.getString("url", "");
+        final String restore = call.getString("restore", "");
         ui(() -> {
             try {
                 Tab t = createTab(inc, desk);
-                if (url != null && !url.isEmpty()) {
+                boolean restored = !inc && restore != null && !restore.isEmpty() && restoreFrom(t, restore);
+                if (!restored && url != null && !url.isEmpty()) {
                     t.url = url;
                     t.wv.loadUrl(url);
+                } else if (restored) {
+                    t.url = url == null ? "" : url;
                 }
                 JSObject o = new JSObject();
                 o.put("id", t.id);
@@ -924,7 +1180,7 @@ public class KiwiPlugin extends Plugin {
             Tab t = tabs.remove(id);
             if (t != null) {
                 try {
-                    box().removeView(t.wv);
+                    box().removeView(t.holder);
                     t.wv.stopLoading();
                     t.wv.destroy();
                 } catch (Throwable e) {
@@ -967,8 +1223,19 @@ public class KiwiPlugin extends Plugin {
     public void setOptions(final PluginCall call) {
         final boolean ab = Boolean.TRUE.equals(call.getBoolean("adblock", true));
         final boolean dk = Boolean.TRUE.equals(call.getBoolean("dark", false));
+        final boolean cs = Boolean.TRUE.equals(call.getBoolean("cosmetic", true));
+        final boolean ck = Boolean.TRUE.equals(call.getBoolean("cookies", true));
+        final boolean pl = Boolean.TRUE.equals(call.getBoolean("pull", true));
         ui(() -> {
+            boolean scr = ab != adblock || cs != cosmetic || ck != cookies;
             adblock = ab;
+            cosmetic = cs;
+            cookies = ck;
+            pull = pl;
+            for (Tab t : tabs.values()) {
+                t.holder.setEnabled(pull);
+                if (scr) installStartScript(t);
+            }
             boolean changed = dk != dark;
             dark = dk;
             if (changed) for (Tab t : tabs.values()) injectDark(t.wv, dark);
@@ -1018,7 +1285,7 @@ public class KiwiPlugin extends Plugin {
             JSObject o = new JSObject();
             try {
                 Tab t = tabs.get(id);
-                if (t != null && t.wv.getWidth() > 0 && t.wv.getHeight() > 0 && t.wv.getVisibility() == View.VISIBLE) {
+                if (t != null && t.wv.getWidth() > 0 && t.wv.getHeight() > 0 && t.holder.getVisibility() == View.VISIBLE) {
                     int w = t.wv.getWidth(), h = t.wv.getHeight();
                     float sc = 240f / w;
                     Bitmap b = Bitmap.createBitmap(240, Math.max(1, (int) (h * sc)), Bitmap.Config.ARGB_8888);
@@ -1053,6 +1320,59 @@ public class KiwiPlugin extends Plugin {
                 call.resolve(o);
             });
         });
+    }
+
+    @PluginMethod
+    public void sendTo(PluginCall call) {
+        try {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_TEXT, call.getString("text", ""));
+            i.setPackage(call.getString("pkg", ""));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (ActivityNotFoundException e) {
+            call.reject("not_installed");
+        } catch (Throwable e) {
+            call.reject(String.valueOf(e.getMessage()));
+        }
+    }
+
+    @PluginMethod
+    public void saveState(final PluginCall call) {
+        final int id = call.getInt("id", -1);
+        final String key = call.getString("key", "");
+        ui(() -> {
+            try {
+                Tab t = tabs.get(id);
+                if (t != null && !t.incognito && key != null && !key.isEmpty()) {
+                    Bundle b = new Bundle();
+                    if (t.wv.saveState(b) != null) {
+                        Parcel p = Parcel.obtain();
+                        p.writeBundle(b);
+                        byte[] d = p.marshall();
+                        p.recycle();
+                        FileOutputStream fo = new FileOutputStream(stateFile(key));
+                        fo.write(d);
+                        fo.close();
+                    }
+                }
+            } catch (Throwable e) {
+                // ohne Verlauf weiter
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void dropState(PluginCall call) {
+        try {
+            stateFile(call.getString("key", "x")).delete();
+        } catch (Throwable e) {
+            // egal
+        }
+        call.resolve();
     }
 
     @PluginMethod

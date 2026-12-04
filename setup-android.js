@@ -53,6 +53,7 @@ if (!xml.includes('<queries>')) {
     '        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" /></intent>\n' +
     '        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="mailto" /></intent>\n' +
     '        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="tel" /></intent>\n' +
+    '        <package android:name="de.foxloader.app" />\n' +
     '    </queries>\n</manifest>');
 }
 // Nur eine Fenster-Instanz, Links von anderen Apps kommen in dieselbe App; Tastatur schiebt die Oberflaeche hoch
@@ -129,7 +130,8 @@ if (bn) {
 if (!g.includes('androidx.webkit')) {
   const g2 = g.replace(/^dependencies\s*\{\s*\n/m,
     'dependencies {\n' +
-    "    implementation 'androidx.webkit:webkit:1.12.1'\n");
+    "    implementation 'androidx.webkit:webkit:1.12.1'\n" +
+    "    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'\n");
   if (g2 === g) fail('dependencies { } in build.gradle nicht gefunden');
   g = g2;
   console.log('androidx.webkit eingetragen');
