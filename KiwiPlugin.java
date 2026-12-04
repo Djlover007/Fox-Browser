@@ -1,5 +1,6 @@
 package de.foxbrowser.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
@@ -8,6 +9,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.net.Uri;
@@ -44,6 +46,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.core.content.ContextCompat;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.webkit.ProfileStore;
 import androidx.webkit.WebViewCompat;
@@ -118,6 +121,11 @@ public class KiwiPlugin extends Plugin {
     private JSONArray scripts = new JSONArray();
     private ValueCallback<Uri[]> fileCb;
     private ActivityResultLauncher<Intent> chooser;
+    private ActivityResultLauncher<String[]> permLauncher;
+    private PermissionRequest pendingReq;
+    private String[] pendingRes;
+    private GeolocationPermissions.Callback pendingGeo;
+    private String pendingOrigin;
     private View customView;
     private WebChromeClient.CustomViewCallback customCb;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -140,6 +148,23 @@ public class KiwiPlugin extends Plugin {
             });
         } catch (Throwable e) {
             chooser = null;
+        }
+        try {
+            permLauncher = getActivity().registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), map -> {
+                boolean all = !map.containsValue(false);
+                boolean any = map.containsValue(true);
+                if (pendingReq != null) {
+                    if (all) pendingReq.grant(pendingRes);
+                    else pendingReq.deny();
+                    pendingReq = null;
+                }
+                if (pendingGeo != null) {
+                    pendingGeo.invoke(pendingOrigin, any, false);
+                    pendingGeo = null;
+                }
+            });
+        } catch (Throwable e) {
+            permLauncher = null;
         }
         Set<String> s = new HashSet<>();
         for (String h : BUILTIN_ADS) s.add(h);
@@ -407,7 +432,7 @@ public class KiwiPlugin extends Plugin {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
-        s.setGeolocationEnabled(false);
+        s.setGeolocationEnabled(true);
         if (incognito) s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         t.mobileUa = chromeUa(s.getUserAgentString());
         applyUa(t);
@@ -581,13 +606,63 @@ public class KiwiPlugin extends Plugin {
             }
 
             @Override
-            public void onPermissionRequest(PermissionRequest r) {
-                r.deny();
+            public void onPermissionRequest(final PermissionRequest r) {
+                final List<String> res = new ArrayList<>();
+                final List<String> need = new ArrayList<>();
+                List<String> names = new ArrayList<>();
+                for (String x : r.getResources()) {
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(x)) {
+                        res.add(x);
+                        need.add(Manifest.permission.CAMERA);
+                        names.add("die Kamera");
+                    } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(x)) {
+                        res.add(x);
+                        need.add(Manifest.permission.RECORD_AUDIO);
+                        names.add("das Mikrofon");
+                    }
+                }
+                if (res.isEmpty() || permLauncher == null) {
+                    r.deny();
+                    return;
+                }
+                final String[] resArr = res.toArray(new String[0]);
+                askPerm(String.valueOf(r.getOrigin()), TextUtils.join(" und ", names), () -> {
+                    List<String> miss = new ArrayList<>();
+                    for (String p : need) {
+                        if (ContextCompat.checkSelfPermission(getContext(), p) != PackageManager.PERMISSION_GRANTED) miss.add(p);
+                    }
+                    if (miss.isEmpty()) {
+                        r.grant(resArr);
+                    } else {
+                        pendingReq = r;
+                        pendingRes = resArr;
+                        permLauncher.launch(miss.toArray(new String[0]));
+                    }
+                }, () -> r.deny());
             }
 
             @Override
-            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
-                cb.invoke(origin, false, false);
+            public void onPermissionRequestCanceled(PermissionRequest r) {
+                if (pendingReq == r) pendingReq = null;
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(final String origin, final GeolocationPermissions.Callback cb) {
+                if (permLauncher == null) {
+                    cb.invoke(origin, false, false);
+                    return;
+                }
+                askPerm(origin, "deinen Standort", () -> {
+                    boolean has = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        || ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                    if (has) {
+                        cb.invoke(origin, true, false);
+                    } else {
+                        pendingGeo = cb;
+                        pendingOrigin = origin;
+                        permLauncher.launch(new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION});
+                    }
+                }, () -> cb.invoke(origin, false, false));
             }
 
             @Override
@@ -649,6 +724,23 @@ public class KiwiPlugin extends Plugin {
             return true;
         });
 
+        final int[] acc = {0};
+        wv.setOnScrollChangeListener((v, sx, sy, ox, oy) -> {
+            if (t.id != curId) return;
+            int d = sy - oy;
+            if (d == 0) return;
+            if ((acc[0] > 0) != (d > 0)) acc[0] = 0;
+            acc[0] += d;
+            if (Math.abs(acc[0]) >= 40 || sy <= 4) {
+                JSObject o = new JSObject();
+                o.put("id", t.id);
+                o.put("dy", acc[0]);
+                o.put("y", sy);
+                notifyListeners("scroll", o);
+                acc[0] = 0;
+            }
+        });
+
         wv.setFindListener((active, total, done) -> {
             JSObject o = new JSObject();
             o.put("id", t.id);
@@ -662,6 +754,23 @@ public class KiwiPlugin extends Plugin {
         place(t);
         tabs.put(t.id, t);
         return t;
+    }
+
+    private void askPerm(String origin, String what, final Runnable allow, final Runnable deny) {
+        String host = origin;
+        try {
+            String h = Uri.parse(origin).getHost();
+            if (h != null) host = h;
+        } catch (Throwable e) {
+            // Adresse unlesbar: ganze Zeichenkette zeigen
+        }
+        new AlertDialog.Builder(getActivity())
+            .setTitle(host)
+            .setMessage(host + " möchte " + what + " nutzen.")
+            .setPositiveButton("Erlauben", (d, w) -> allow.run())
+            .setNegativeButton("Ablehnen", (d, w) -> deny.run())
+            .setOnCancelListener(d -> deny.run())
+            .show();
     }
 
     private void hideCustom() {

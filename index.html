@@ -82,6 +82,10 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .srow2 .tx b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .srow2 .tx small{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
+/* Leisten: unten oder ausgeblendet */
+body.bbar #stage{order:1}body.bbar .findbar{order:2}body.bbar #prog{order:3}body.bbar .top{order:4;border-top:1px solid var(--line)}body.bbar .bnav{order:5}
+body.bars-hidden .top,body.bars-hidden .bnav,body.bars-hidden #prog{display:none}
+
 /* Tab-Übersicht */
 #tabsv{padding:10px 12px 20px}
 .tabbar{display:flex;gap:8px;align-items:center;margin-bottom:10px}
@@ -245,11 +249,14 @@ var K=plug('Kiwi'), UP=plug('Updater');
 
 /* ================= Daten ================= */
 var ENG={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],google:['Google','https://www.google.com/search?q='],startpage:['Startpage','https://www.startpage.com/do/search?q='],brave:['Brave Search','https://search.brave.com/search?q='],ecosia:['Ecosia','https://www.ecosia.org/search?q='],bing:['Bing','https://www.bing.com/search?q=']};
-var set=Object.assign({engine:'ddg',adblock:true,dark:false,desktop:false,autoUpd:true,theme:'auto'},load('fk-set',{}));
+var set=Object.assign({engine:'ddg',adblock:true,dark:false,desktop:false,autoUpd:true,theme:'auto',barBottom:false,autohide:false},load('fk-set',{}));
 var bms=load('fk-bm',[]), hist=load('fk-hist',[]), scripts=load('fk-us',[]), favs=load('fk-fav',{});
 var DEFAULTS=[['Wikipedia','https://de.wikipedia.org/'],['YouTube','https://m.youtube.com/'],['GitHub','https://github.com/'],['OpenStreetMap','https://www.openstreetmap.org/'],['Wetter','https://wttr.in/'],['Nachrichten','https://www.tagesschau.de/'],['Reddit','https://www.reddit.com/'],['Übersetzer','https://www.deepl.com/translator']];
 function saveSet(){save('fk-set',set);}
 function saveHist(){while(hist.length>500)hist.pop();save('fk-hist',hist);}
+function applyBar(){document.body.classList.toggle('bbar',!!set.barBottom);requestAnimationFrame(function(){pushBounds();});}
+function showBars(){if(document.body.classList.contains('bars-hidden'))document.body.classList.remove('bars-hidden');}
+function hideBars(){if(!set.autohide)return;if(!document.body.classList.contains('bars-hidden'))document.body.classList.add('bars-hidden');}
 function applyTheme(){if(set.theme==='auto')document.documentElement.removeAttribute('data-theme');else document.documentElement.setAttribute('data-theme',set.theme);}
 
 /* ================= Tabs ================= */
@@ -318,6 +325,7 @@ async function syncNative(){
     do{
       syncAgain=false;
       var want=nativeWanted();
+      if(!want)showBars();
       if(want!==shown){
         if(!want&&T&&T.nid&&!isBlank(T)){
           try{var r=await K.thumb({id:T.nid});if(r&&r.data){T.thumb=r.data;$('#stage').style.backgroundImage='url(data:image/jpeg;base64,'+r.data+')';}}catch(e){}
@@ -416,8 +424,12 @@ async function settingsSheet(){
     '<div class="srow"><b>Aussehen der App</b><div class="chips">'+['auto:Wie das Handy','light:Hell','dark:Dunkel'].map(function(x){var p=x.split(':');return '<button class="chip" data-act="theme" data-k="'+p[0]+'" aria-pressed="'+(set.theme===p[0])+'">'+p[1]+'</button>';}).join('')+'</div></div>'+
     sw('s_adblock','Werbeblocker','Blockt Werbung, Tracker und ungewollte Pop-ups',set.adblock)+
     '<button class="srow" data-act="hostsupd"><b>Werbeblocker-Liste aktualisieren</b><small>Lädt die große Hosts-Liste von StevenBlack'+(hostsInfo?' · '+hostsInfo:'')+'</small></button>'+
+    sw('s_bbar','Adressleiste unten','Die Leiste sitzt über den Knöpfen, besser für eine Hand',set.barBottom)+
+    sw('s_hide','Leisten beim Scrollen ausblenden','Nach unten wischen versteckt sie, nach oben zeigt sie wieder',set.autohide)+
     sw('s_dark','Dunkle Webseiten','Färbt helle Seiten dunkel ein (Bilder und Videos bleiben normal)',set.dark)+
     sw('s_desk','Neue Tabs als Desktop-Seite','Zeigt Webseiten in der großen Ansicht',set.desktop)+
+    '<button class="srow" data-act="backup"><b>Sichern und wiederherstellen</b><small>Lesezeichen, Verlauf und Userscripts exportieren oder einlesen</small></button>'+
+    '<button class="srow" data-act="perms"><b>Kamera, Mikrofon, Standort</b><small>Seiten fragen dich vorher. Android-Rechte ändern</small></button>'+
     '<button class="srow" data-act="defbrowser"><b>Standard-Browser</b><small>Links aus anderen Apps in Fox Browser öffnen</small></button>'+
     '<button class="srow" data-act="clrdata"><b>Cookies und Zwischenspeicher löschen</b><small>Meldet dich auf Webseiten ab</small></button>'+
     (isNative()?'<button class="srow" data-act="upd"><b>App-Update</b><small>'+(appVer?'Version '+appVer.code+' · ':'')+'Tippen zum Prüfen'+(upd?' · Neu: '+upd.ver:'')+'</small></button>'+
@@ -427,6 +439,8 @@ async function settingsSheet(){
   function bind(id,fn){var el=$('#'+id);if(el)el.addEventListener('change',function(e){fn(e.target.checked);});}
   bind('s_adblock',function(v){set.adblock=v;saveSet();pushOpts();});
   bind('s_dark',function(v){set.dark=v;saveSet();pushOpts();});
+  bind('s_bbar',function(v){set.barBottom=v;saveSet();applyBar();});
+  bind('s_hide',function(v){set.autohide=v;saveSet();if(!v)showBars();});
   bind('s_desk',function(v){set.desktop=v;saveSet();});
   bind('s_upd',function(v){set.autoUpd=v;saveSet();});
 }
@@ -447,6 +461,28 @@ function usEdit(i){
     '<input type="text" id="us_m" placeholder="Seiten, z. B. https://*.example.com/*" value="'+esc(s.match)+'" aria-label="Seiten-Muster">'+
     '<textarea id="us_c" placeholder="document.body.style.fontSize=\'18px\';" aria-label="Code" spellcheck="false">'+esc(s.code)+'</textarea>'+
     '<button class="btn pri wide" data-act="ussave" data-i="'+i+'">Speichern</button>'+(i>=0?'<button class="btn wide" data-act="usdel" data-i="'+i+'">Löschen</button>':''));
+}
+
+/* Sichern */
+function backupSheet(){
+  openSheet('<h3>Sichern und wiederherstellen</h3>'+
+    '<button class="btn pri wide" data-act="bkexp">'+ic('share')+' Exportieren (kopieren und teilen)</button>'+
+    '<p class="hint">Der Export enthält Lesezeichen, die letzten 300 Verlaufseinträge und deine Userscripts als Text. Speichere ihn zum Beispiel in einer Notiz.</p>'+
+    '<textarea id="bk_t" placeholder="Zum Wiederherstellen hier die gesicherten Daten einfügen" spellcheck="false" aria-label="Sicherung"></textarea>'+
+    '<button class="btn wide" data-act="bkimp">Einlesen</button>');
+}
+function exportData(){return JSON.stringify({fox:'browser',v:1,bms:bms,hist:hist.slice(0,300),scripts:scripts});}
+function importData(txt){
+  var d;try{d=JSON.parse(String(txt||'').trim());}catch(e){toast('Das sind keine gültigen Daten.');return;}
+  if(!d||d.fox!=='browser'){toast('Das sind keine Fox-Browser-Daten.');return;}
+  var n=0;
+  (d.bms||[]).forEach(function(b){if(b&&b.url&&!bms.some(function(x){return x.url===b.url;})){bms.push({url:String(b.url),title:String(b.title||'')});n++;}});
+  (d.scripts||[]).forEach(function(s){if(s&&s.code&&!scripts.some(function(x){return x.name===s.name&&x.code===s.code;})){scripts.push({name:String(s.name||'Userscript'),match:String(s.match||'*'),code:String(s.code),on:s.on!==false});n++;}});
+  var seen={};hist.forEach(function(h){seen[h.url]=1;});
+  (d.hist||[]).forEach(function(h){if(h&&h.url&&!seen[h.url]){hist.push({url:String(h.url),title:String(h.title||''),t:+h.t||0});n++;}});
+  hist.sort(function(a,b){return b.t-a.t;});
+  save('fk-bm',bms);save('fk-us',scripts);saveHist();pushScripts();renderNewTab();
+  toast(n+' Einträge übernommen.');
 }
 
 /* JS ausfuehren (wie die Konsole in den Entwicklertools) */
@@ -616,6 +652,10 @@ document.addEventListener('click',async function(e){
     case 'clrdata':if(K){await K.clearData({cookies:true});toast('Cookies und Zwischenspeicher gelöscht.');}break;
     case 'upd':checkUpdate(true);break;
     case 'updgo':doUpdate();break;
+    case 'backup':backupSheet();break;
+    case 'bkexp':{var ex=exportData();if(K){try{await K.copy({text:ex});}catch(x){}K.share({url:ex,title:'Fox Browser Sicherung'});toast('In die Zwischenablage kopiert.');}break;}
+    case 'bkimp':importData($('#bk_t').value);break;
+    case 'perms':toast('Seiten fragen vor jedem Zugriff. Dauerhaft ändern: Android-Einstellungen › Apps › Fox Browser › Berechtigungen.',7000);break;
     case 'jsrun':jsSheet();break;
     case 'jsgo':runJs();break;
     case 'jsus':{var c=cleanJs($('#js_c').value);if(!c.trim()){toast('Schreibe zuerst Code.');break;}save('fk-js',c);scripts.push({name:'Skript für '+hostOf(T.url),match:'https://'+(function(){try{return new URL(T.url).hostname;}catch(e){return hostOf(T.url);}})()+'/*',code:c,on:true});save('fk-us',scripts);pushScripts();toast('Als Userscript gespeichert. Es läuft nach jedem Laden dieser Seite.',5000);break;}
@@ -642,8 +682,13 @@ document.addEventListener('change',function(e){
 
 /* ================= Ereignisse von Android ================= */
 function listen(name,fn){if(!K)return;try{K.addListener(name,fn);}catch(e){}}
+listen('scroll',function(e){
+  if(!set.autohide||byN[e.id]!==T)return;
+  if(e.y<=4||e.dy<0)showBars();else if(e.dy>0&&!editing&&!findOpen)hideBars();
+});
 listen('tab',function(e){
   var t=byN[e.id];if(!t)return;
+  if(t===T&&e.progress<=10)showBars();
   if(e.url!=null&&e.url!=='')t.url=e.url;
   t.title=e.title||t.title;t.progress=e.progress;t.loading=!!e.loading;t.back=!!e.back;t.fwd=!!e.fwd;
   if(t===T)renderTop();
@@ -688,7 +733,7 @@ listen('back',async function(){
 
 /* ================= Start ================= */
 (async function init(){
-  applyTheme();
+  applyTheme();applyBar();
   var saved=load('fk-tabs',null);
   if(saved&&saved.list&&saved.list.length){
     saved.list.forEach(function(s){var t=mkTab({url:s.url||'',title:s.title||'',desktop:!!s.desktop});t.id=s.id;uid=Math.max(uid,s.id+1);});
