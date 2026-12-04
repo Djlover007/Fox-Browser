@@ -17,6 +17,8 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.net.Uri;
 import android.os.Build;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -88,6 +90,14 @@ import java.util.Map;
 import java.util.Set;
 import java.io.OutputStream;
 import java.util.UUID;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -158,6 +168,9 @@ public class KiwiPlugin extends Plugin {
     private volatile boolean cosmetic = true;
     private volatile boolean cookies = true;
     private boolean pull = true;
+    private volatile boolean pwOffer = true;
+    private JSONObject pwData;
+    private final Map<String, JSONObject> pwPending = new ConcurrentHashMap<>();
     private final Map<String, BlobJob> jobs = new ConcurrentHashMap<>();
     private volatile Set<String> blocked = new HashSet<>();
     private JSONArray scripts = new JSONArray();
@@ -465,6 +478,20 @@ public class KiwiPlugin extends Plugin {
             sb.append("if(document.body)document.body.classList.remove('modal-open','no-scroll','sp-message-open','overflow-hidden')}}catch(e){}}");
             sb.append("[800,2000,4000,8000].forEach(function(t){setTimeout(unl,t)});");
         }
+        // Passwort-Speicher: Anmeldedaten beim Absenden merken, Login-Felder melden
+        sb.append("try{var UQ='input[type=email],input[type=text],input[type=tel],input:not([type])';");
+        sb.append("function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0}");
+        sb.append("document.addEventListener('change',function(e){var i=e.target;if(i&&i.matches&&i.matches(UQ)&&i.value&&/user|mail|login|name|kunde|konto|account/i.test((i.name||'')+(i.id||'')+(i.autocomplete||'')+(i.type||''))){try{sessionStorage.__foxU=i.value}catch(x){}}},true);");
+        sb.append("function grab(f){try{if(typeof FoxPw==='undefined')return;var ps=[].slice.call((f&&f.querySelectorAll?f:document).querySelectorAll('input[type=password]')).filter(function(i){return i.value});");
+        sb.append("if(!ps.length)return;var p=ps[0],u=null;[].slice.call(document.querySelectorAll(UQ)).forEach(function(c){if(c.value&&(c.compareDocumentPosition(p)&4))u=c});");
+        sb.append("var uv=u?u.value:'';if(!uv){try{uv=sessionStorage.__foxU||''}catch(x){}}FoxPw.offer(uv,p.value)}catch(e){}}");
+        sb.append("document.addEventListener('submit',function(e){grab(e.target)},true);");
+        sb.append("document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button,input[type=submit],[role=button],a');if(!b)return;");
+        sb.append("var t=((b.innerText||b.value||'')+' '+(b.type||'')+' '+(b.id||'')).toLowerCase();");
+        sb.append("if(b.type==='submit'||/anmeld|einlog|login|log in|sign in|signin|weiter|continue|next|submit|bestätig/.test(t))setTimeout(function(){grab(b.form)},0)},true);");
+        sb.append("document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target&&e.target.type==='password')grab(e.target.form)},true);");
+        sb.append("document.addEventListener('focusin',function(e){var i=e.target;if(i&&i.matches&&(i.type==='password'||i.matches(UQ))&&typeof FoxPw!=='undefined')FoxPw.focus()},true);");
+        sb.append("}catch(e){}");
         sb.append("})();");
         return sb.toString();
     }
@@ -640,6 +667,312 @@ public class KiwiPlugin extends Plugin {
         }
     }
 
+    // ---------------------------------------------------------------- Passwort-Speicher (verschluesselt)
+
+    private static String pwHost(String url) {
+        try {
+            String h = Uri.parse(url).getHost();
+            if (h == null) return "";
+            h = h.toLowerCase();
+            if (h.startsWith("www.")) h = h.substring(4);
+            else if (h.startsWith("m.")) h = h.substring(2);
+            return h;
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    private static boolean hostMatch(String a, String b) {
+        return a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a);
+    }
+
+    private SecretKey pwKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias("fox_pw")) return ((KeyStore.SecretKeyEntry) ks.getEntry("fox_pw", null)).getSecretKey();
+        KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        kg.init(new KeyGenParameterSpec.Builder("fox_pw", KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build());
+        return kg.generateKey();
+    }
+
+    private File pwFile() {
+        return new File(getContext().getFilesDir(), "pw.dat");
+    }
+
+    private synchronized JSONObject pw() {
+        if (pwData != null) return pwData;
+        JSONObject d = null;
+        try {
+            File f = pwFile();
+            if (f.exists()) {
+                byte[] raw = new byte[(int) f.length()];
+                FileInputStream in = new FileInputStream(f);
+                int off = 0, n;
+                while (off < raw.length && (n = in.read(raw, off, raw.length - off)) > 0) off += n;
+                in.close();
+                String[] p = new String(raw, 0, off, StandardCharsets.UTF_8).split(":");
+                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                c.init(Cipher.DECRYPT_MODE, pwKey(), new GCMParameterSpec(128, Base64.decode(p[0], Base64.NO_WRAP)));
+                d = new JSONObject(new String(c.doFinal(Base64.decode(p[1], Base64.NO_WRAP)), StandardCharsets.UTF_8));
+            }
+        } catch (Throwable e) {
+            d = null;
+        }
+        if (d == null) d = new JSONObject();
+        try {
+            if (!d.has("list")) d.put("list", new JSONArray());
+            if (!d.has("never")) d.put("never", new JSONArray());
+        } catch (Throwable e) {
+            // egal
+        }
+        pwData = d;
+        return d;
+    }
+
+    private synchronized void pwSaveAll() throws Exception {
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.ENCRYPT_MODE, pwKey());
+        byte[] ct = c.doFinal(pw().toString().getBytes(StandardCharsets.UTF_8));
+        String out = Base64.encodeToString(c.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(ct, Base64.NO_WRAP);
+        File tmp = new File(getContext().getFilesDir(), "pw.tmp");
+        FileOutputStream fo = new FileOutputStream(tmp);
+        fo.write(out.getBytes(StandardCharsets.UTF_8));
+        fo.close();
+        if (!tmp.renameTo(pwFile())) throw new Exception("Speichern fehlgeschlagen");
+    }
+
+    private synchronized List<JSONObject> pwFor(String host) {
+        List<JSONObject> r = new ArrayList<>();
+        JSONArray a = pw().optJSONArray("list");
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null && hostMatch(o.optString("host"), host)) r.add(o);
+        }
+        return r;
+    }
+
+    private synchronized boolean pwNeverHas(String host) {
+        JSONArray a = pw().optJSONArray("never");
+        for (int i = 0; a != null && i < a.length(); i++) if (host.equals(a.optString(i))) return true;
+        return false;
+    }
+
+    private void pwAvail(Tab t) {
+        String host = pwHost(t.url);
+        if (host.isEmpty()) return;
+        List<JSONObject> l = pwFor(host);
+        if (l.isEmpty()) return;
+        JSONArray users = new JSONArray();
+        for (JSONObject o : l) users.put(o.optString("user"));
+        JSObject e = new JSObject();
+        e.put("id", t.id);
+        e.put("host", host);
+        e.put("users", users);
+        notifyListeners("pwAvail", e);
+    }
+
+    class FoxPw {
+        private final Tab t;
+
+        FoxPw(Tab t) {
+            this.t = t;
+        }
+
+        @JavascriptInterface
+        public void offer(final String user, final String pass) {
+            if (pass == null || pass.isEmpty() || pass.length() > 500 || t.incognito || !pwOffer) return;
+            main.post(() -> {
+                String host = pwHost(t.wv.getUrl() == null ? t.url : t.wv.getUrl());
+                if (host.isEmpty() || pwNeverHas(host)) return;
+                String u = user == null ? "" : user.trim();
+                boolean update = false;
+                for (JSONObject o : pwFor(host)) {
+                    if (o.optString("user").equals(u)) {
+                        if (o.optString("pass").equals(pass)) return;
+                        update = true;
+                    }
+                }
+                String token = UUID.randomUUID().toString();
+                JSONObject p = new JSONObject();
+                try {
+                    p.put("host", host);
+                    p.put("user", u);
+                    p.put("pass", pass);
+                } catch (Throwable e) {
+                    return;
+                }
+                pwPending.clear();
+                pwPending.put(token, p);
+                JSObject e = new JSObject();
+                e.put("token", token);
+                e.put("host", host);
+                e.put("user", u);
+                e.put("update", update);
+                notifyListeners("pwOffer", e);
+            });
+        }
+
+        @JavascriptInterface
+        public void focus() {
+            main.post(() -> {
+                if (t.id == curId) pwAvail(t);
+            });
+        }
+    }
+
+    @PluginMethod
+    public void pwSave(PluginCall call) {
+        JSONObject p = pwPending.remove(call.getString("token", ""));
+        if (p == null) {
+            call.reject("Nichts zu speichern");
+            return;
+        }
+        try {
+            synchronized (this) {
+                JSONArray a = pw().getJSONArray("list");
+                JSONArray n = new JSONArray();
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.getJSONObject(i);
+                    if (!(o.optString("host").equals(p.optString("host")) && o.optString("user").equals(p.optString("user")))) n.put(o);
+                }
+                p.put("t", System.currentTimeMillis());
+                n.put(p);
+                pw().put("list", n);
+                pwSaveAll();
+            }
+            call.resolve();
+        } catch (Throwable e) {
+            call.reject(String.valueOf(e.getMessage()));
+        }
+    }
+
+    @PluginMethod
+    public void pwNever(PluginCall call) {
+        JSONObject p = pwPending.remove(call.getString("token", ""));
+        try {
+            synchronized (this) {
+                if (p != null && !pwNeverHas(p.optString("host"))) pw().getJSONArray("never").put(p.optString("host"));
+                pwSaveAll();
+            }
+            call.resolve();
+        } catch (Throwable e) {
+            call.reject(String.valueOf(e.getMessage()));
+        }
+    }
+
+    @PluginMethod
+    public void pwFill(final PluginCall call) {
+        final int id = call.getInt("id", -1);
+        final String user = call.getString("user", "");
+        ui(() -> {
+            Tab t = tabs.get(id);
+            if (t == null) {
+                call.reject("Kein Tab");
+                return;
+            }
+            String host = pwHost(t.wv.getUrl() == null ? t.url : t.wv.getUrl());
+            JSONObject hit = null;
+            for (JSONObject o : pwFor(host)) if (o.optString("user").equals(user)) hit = o;
+            if (hit == null) {
+                call.reject("Kein Eintrag für diese Seite");
+                return;
+            }
+            String js = "(function(u,p){function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0}"
+                + "function setv(el,v){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(el,v);"
+                + "el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))}"
+                + "var pw=[].slice.call(document.querySelectorAll('input[type=password]')).filter(vis)[0];"
+                + "var cs=[].slice.call(document.querySelectorAll('input[type=email],input[type=text],input[type=tel],input:not([type])')).filter(vis);"
+                + "var us=null;if(pw){cs.forEach(function(c){if(c.compareDocumentPosition(pw)&4)us=c})}"
+                + "else{us=cs.filter(function(c){return /user|mail|login|name|kunde|konto|account/i.test((c.name||'')+(c.id||'')+(c.autocomplete||'')+c.type)})[0]||null}"
+                + "if(us&&u)setv(us,u);if(pw)setv(pw,p);return !!(pw||us)})("
+                + JSONObject.quote(hit.optString("user")) + "," + JSONObject.quote(hit.optString("pass")) + ")";
+            t.wv.evaluateJavascript(js, v -> {
+                JSObject o = new JSObject();
+                o.put("ok", "true".equals(v));
+                call.resolve(o);
+            });
+        });
+    }
+
+    @PluginMethod
+    public void pwList(final PluginCall call) {
+        ui(() -> {
+            try {
+                final int auth = BiometricManager.Authenticators.BIOMETRIC_WEAK | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+                if (BiometricManager.from(getContext()).canAuthenticate(auth) != BiometricManager.BIOMETRIC_SUCCESS) {
+                    call.reject("nolock");
+                    return;
+                }
+                BiometricPrompt bp = new BiometricPrompt(getActivity(), ContextCompat.getMainExecutor(getContext()),
+                    new BiometricPrompt.AuthenticationCallback() {
+                        @Override
+                        public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) {
+                            try {
+                                JSObject o = new JSObject();
+                                synchronized (KiwiPlugin.this) {
+                                    o.put("list", new JSONArray(pw().getJSONArray("list").toString()));
+                                    o.put("never", new JSONArray(pw().getJSONArray("never").toString()));
+                                }
+                                call.resolve(o);
+                            } catch (Throwable e) {
+                                call.reject(String.valueOf(e.getMessage()));
+                            }
+                        }
+
+                        @Override
+                        public void onAuthenticationError(int code, CharSequence msg) {
+                            call.reject("auth:" + msg);
+                        }
+                    });
+                bp.authenticate(new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Passwörter anzeigen")
+                    .setSubtitle("Fox Browser")
+                    .setAllowedAuthenticators(auth)
+                    .build());
+            } catch (Throwable e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void pwDelete(PluginCall call) {
+        String host = call.getString("host", ""), user = call.getString("user", "");
+        boolean never = Boolean.TRUE.equals(call.getBoolean("never", false));
+        try {
+            synchronized (this) {
+                String key = never ? "never" : "list";
+                JSONArray a = pw().getJSONArray(key), n = new JSONArray();
+                for (int i = 0; i < a.length(); i++) {
+                    if (never) {
+                        if (!a.optString(i).equals(host)) n.put(a.optString(i));
+                    } else {
+                        JSONObject o = a.getJSONObject(i);
+                        if (!(o.optString("host").equals(host) && o.optString("user").equals(user))) n.put(o);
+                    }
+                }
+                pw().put(key, n);
+                pwSaveAll();
+            }
+            call.resolve();
+        } catch (Throwable e) {
+            call.reject(String.valueOf(e.getMessage()));
+        }
+    }
+
+    @PluginMethod
+    public void pwCount(PluginCall call) {
+        JSObject o = new JSObject();
+        synchronized (this) {
+            o.put("count", pw().optJSONArray("list") == null ? 0 : pw().optJSONArray("list").length());
+        }
+        call.resolve(o);
+    }
+
     private Tab createTab(boolean incognito, boolean desktop) {
         final Tab t = new Tab();
         t.id = nextId++;
@@ -718,6 +1051,11 @@ public class KiwiPlugin extends Plugin {
                 if (!t.error) t.url = url;
                 if (dark) injectDark(v, true);
                 if (!t.error && url != null && url.startsWith("http")) runScripts(v, url);
+                if (!t.error && t.id == curId && !pwFor(pwHost(url)).isEmpty()) {
+                    v.evaluateJavascript("!!document.querySelector('input[type=password]')", r -> {
+                        if ("true".equals(r)) pwAvail(t);
+                    });
+                }
                 emit(t);
                 if (!t.error && url != null && url.startsWith("http")) {
                     JSObject o = new JSObject();
@@ -944,6 +1282,7 @@ public class KiwiPlugin extends Plugin {
             else startDownload(url, ua, cd, mime);
         });
         wv.addJavascriptInterface(foxBlob, "FoxBlob");
+        wv.addJavascriptInterface(new FoxPw(t), "FoxPw");
 
         wv.setOnLongClickListener(v -> {
             WebView.HitTestResult h = wv.getHitTestResult();
@@ -1226,6 +1565,7 @@ public class KiwiPlugin extends Plugin {
         final boolean cs = Boolean.TRUE.equals(call.getBoolean("cosmetic", true));
         final boolean ck = Boolean.TRUE.equals(call.getBoolean("cookies", true));
         final boolean pl = Boolean.TRUE.equals(call.getBoolean("pull", true));
+        pwOffer = !Boolean.FALSE.equals(call.getBoolean("pwOffer", true));
         ui(() -> {
             boolean scr = ab != adblock || cs != cosmetic || ck != cookies;
             adblock = ab;

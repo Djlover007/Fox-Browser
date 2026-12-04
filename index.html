@@ -86,6 +86,20 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke
 body.bbar #stage{order:1}body.bbar .findbar{order:2}body.bbar #prog{order:3}body.bbar .top{order:4;border-top:1px solid var(--line)}body.bbar .bnav{order:5}
 body.bars-hidden .top,body.bars-hidden .bnav,body.bars-hidden #prog{display:none}
 
+/* Passwort-Leiste */
+.pwbar{flex:none;display:flex;align-items:center;gap:8px;padding:8px 8px 8px 14px;background:var(--surface);border-top:1px solid var(--line);overflow-x:auto}
+.pwbar .k{font-size:19px;flex:none}
+.pwbar .t{flex:1;min-width:0;font-size:14px;line-height:1.25}
+.pwbar .t small{display:block;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pwbar .btn{flex:none}
+body.bbar .pwbar{order:2}
+body.pwon .toast{bottom:calc(150px + env(safe-area-inset-bottom,0px))}
+.pwrow{background:var(--surface);border-radius:14px;padding:10px 6px 10px 14px;display:flex;align-items:center;gap:6px}
+.pwrow .main{flex:1;min-width:0}
+.pwrow b,.pwrow small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pwrow small{color:var(--muted);font-size:13.5px}
+.pwrow code{font-size:13.5px;word-break:break-all}
+
 /* Tab-Übersicht */
 #tabsv{padding:10px 12px 20px}
 .tabbar{display:flex;gap:8px;align-items:center;margin-bottom:10px}
@@ -216,6 +230,7 @@ button.srow:active{background:var(--surface2)}
   <div class="page" id="tabsv" hidden></div>
 </div>
 
+<div class="pwbar" id="pwbar" hidden></div>
 <nav class="bnav">
   <button id="bBack" data-act="back" aria-label="Zurück"><svg class="i"><use href="#i-back"/></svg></button>
   <button id="bFwd" data-act="fwd" aria-label="Vorwärts"><svg class="i"><use href="#i-fwd"/></svg></button>
@@ -250,7 +265,7 @@ var K=plug('Kiwi'), UP=plug('Updater');
 
 /* ================= Daten ================= */
 var ENG={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],google:['Google','https://www.google.com/search?q='],startpage:['Startpage','https://www.startpage.com/do/search?q='],brave:['Brave Search','https://search.brave.com/search?q='],ecosia:['Ecosia','https://www.ecosia.org/search?q='],bing:['Bing','https://www.bing.com/search?q=']};
-var set=Object.assign({engine:'ddg',adblock:true,dark:false,desktop:false,autoUpd:true,theme:'auto',barBottom:false,autohide:false,cookies:true,pull:true},load('fk-set',{}));
+var set=Object.assign({engine:'ddg',adblock:true,dark:false,desktop:false,autoUpd:true,theme:'auto',barBottom:false,autohide:false,cookies:true,pull:true,pwOffer:true},load('fk-set',{}));
 var bms=load('fk-bm',[]), hist=load('fk-hist',[]), scripts=load('fk-us',[]), favs=load('fk-fav',{});
 var DEFAULTS=[['Wikipedia','https://de.wikipedia.org/'],['YouTube','https://m.youtube.com/'],['GitHub','https://github.com/'],['OpenStreetMap','https://www.openstreetmap.org/'],['Wetter','https://wttr.in/'],['Nachrichten','https://www.tagesschau.de/'],['Reddit','https://www.reddit.com/'],['Übersetzer','https://www.deepl.com/translator']];
 function saveSet(){save('fk-set',set);}
@@ -274,6 +289,7 @@ async function ensureNative(t){
 }
 async function selectTab(t){
   if(!t)return;
+  if(T!==t&&pwState&&pwState.kind==='fill')pwBar(null);
   T=t;tabsOpen=false;closeSheetNoSync();
   if(t.url&&!t.nid){await ensureNative(t);}
   if(K&&t.nid)await K.select({id:t.nid});
@@ -404,7 +420,7 @@ var tabsView='norm';
 
 /* ================= Blätter ================= */
 function openSheet(html){var s=$('#sheet');s.innerHTML='<div class="grip"></div>'+html;s.classList.add('open');$('#scrim').classList.add('open');s.scrollTop=0;sheetOpen=true;syncNative();}
-function closeSheetNoSync(){$('#sheet').classList.remove('open');$('#scrim').classList.remove('open');sheetOpen=false;}
+function closeSheetNoSync(){pwList=[];pwNeverL=[];$('#sheet').classList.remove('open');$('#scrim').classList.remove('open');sheetOpen=false;}
 function closeSheet(){closeSheetNoSync();syncNative();}
 $('#scrim').addEventListener('click',closeSheet);
 
@@ -440,6 +456,8 @@ async function settingsSheet(){
     '<button class="srow" data-act="hostsupd"><b>Werbeblocker-Liste aktualisieren</b><small>Lädt die große Hosts-Liste von StevenBlack'+(hostsInfo?' · '+hostsInfo:'')+'</small></button>'+
     sw('s_bbar','Adressleiste unten','Die Leiste sitzt über den Knöpfen, besser für eine Hand',set.barBottom)+
     sw('s_hide','Leisten beim Scrollen ausblenden','Nach unten wischen versteckt sie, nach oben zeigt sie wieder',set.autohide)+
+    sw('s_pw','Passwörter speichern anbieten','Nach einer Anmeldung fragt Fox Browser, ob er die Daten merken soll',set.pwOffer)+
+    '<button class="srow" data-act="pwlist"><b>Gespeicherte Passwörter</b><small>Ansehen und löschen, nur mit Fingerabdruck oder Display-Sperre</small></button>'+
     sw('s_dark','Dunkle Webseiten','Färbt helle Seiten dunkel ein (Bilder und Videos bleiben normal)',set.dark)+
     sw('s_desk','Neue Tabs als Desktop-Seite','Zeigt Webseiten in der großen Ansicht',set.desktop)+
     '<button class="srow" data-act="backup"><b>Sichern und wiederherstellen</b><small>Lesezeichen, Verlauf und Userscripts exportieren oder einlesen</small></button>'+
@@ -454,13 +472,14 @@ async function settingsSheet(){
   bind('s_adblock',function(v){set.adblock=v;saveSet();pushOpts();});
   bind('s_cookies',function(v){set.cookies=v;saveSet();pushOpts();});
   bind('s_pull',function(v){set.pull=v;saveSet();pushOpts();});
+  bind('s_pw',function(v){set.pwOffer=v;saveSet();pushOpts();});
   bind('s_dark',function(v){set.dark=v;saveSet();pushOpts();});
   bind('s_bbar',function(v){set.barBottom=v;saveSet();applyBar();});
   bind('s_hide',function(v){set.autohide=v;saveSet();if(!v)showBars();});
   bind('s_desk',function(v){set.desktop=v;saveSet();});
   bind('s_upd',function(v){set.autoUpd=v;saveSet();});
 }
-function pushOpts(){if(K)K.setOptions({adblock:set.adblock,dark:set.dark,cosmetic:true,cookies:set.cookies,pull:set.pull});}
+function pushOpts(){if(K)K.setOptions({adblock:set.adblock,dark:set.dark,cosmetic:true,cookies:set.cookies,pull:set.pull,pwOffer:set.pwOffer});}
 
 /* Userscripts */
 function globRe(g){return '^'+String(g||'*').trim().replace(/[.+?^${}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*')+'$';}
@@ -477,6 +496,58 @@ function usEdit(i){
     '<input type="text" id="us_m" placeholder="Seiten, z. B. https://*.example.com/*" value="'+esc(s.match)+'" aria-label="Seiten-Muster">'+
     '<textarea id="us_c" placeholder="document.body.style.fontSize=\'18px\';" aria-label="Code" spellcheck="false">'+esc(s.code)+'</textarea>'+
     '<button class="btn pri wide" data-act="ussave" data-i="'+i+'">Speichern</button>'+(i>=0?'<button class="btn wide" data-act="usdel" data-i="'+i+'">Löschen</button>':''));
+}
+
+/* Passwort-Speicher */
+var pwState=null;
+function pwBar(st){
+  pwState=st;var b=$('#pwbar');
+  document.body.classList.toggle('pwon',!!st);
+  if(!st){b.hidden=true;b.innerHTML='';return;}
+  if(st.kind==='offer'){
+    b.innerHTML='<span class="k">🔑</span><span class="t"><b>'+(st.update?'Passwort aktualisieren?':'Passwort speichern?')+'</b><small>'+esc(st.host)+(st.user?' · '+esc(st.user):'')+'</small></span>'+
+      '<button class="btn sm pri" data-act="pwsave">'+(st.update?'Aktualisieren':'Speichern')+'</button><button class="btn sm" data-act="pwnever">Nie</button>'+
+      '<button class="ib" data-act="pwx" aria-label="Schließen">'+ic('x')+'</button>';
+  }else{
+    b.innerHTML='<span class="k">🔑</span><span class="t"><b>Anmelden als</b><small>'+esc(st.host)+'</small></span>'+
+      st.users.slice(0,3).map(function(u,i){return '<button class="btn sm pri" data-act="pwfill" data-i="'+i+'">'+esc(u||'Passwort')+'</button>';}).join('')+
+      '<button class="ib" data-act="pwx" aria-label="Schließen">'+ic('x')+'</button>';
+  }
+  b.hidden=false;
+}
+var pwTimer;
+listen('pwOffer',function(e){clearTimeout(pwTimer);pwBar({kind:'offer',token:e.token,host:e.host,user:e.user,update:!!e.update});pwTimer=setTimeout(function(){if(pwState&&pwState.kind==='offer')pwBar(null);},45000);});
+listen('pwAvail',function(e){
+  if(byN[e.id]!==T||(pwState&&pwState.kind==='offer'))return;
+  if(pwState&&pwState.kind==='fill'&&pwState.host===e.host)return;
+  if(pwDismiss===e.host+'|'+(T&&T.url))return;
+  pwBar({kind:'fill',host:e.host,users:e.users||[]});
+});
+var pwDismiss='';
+async function pwSheet(){
+  var r;
+  try{r=await K.pwList();}catch(e){
+    var m=errText(e);
+    if(/nolock/.test(m))toast('Richte zuerst eine Display-Sperre (PIN, Muster oder Fingerabdruck) im Handy ein.',6000);
+    else if(!/auth:/.test(m))toast('Passwörter lassen sich nicht öffnen: '+m.slice(0,80));
+    return;
+  }
+  var list=(r.list||[]).slice().sort(function(a,b){return String(a.host).localeCompare(String(b.host));}),never=r.never||[];
+  pwList=list;pwNeverL=never;
+  openSheet('<h3>Gespeicherte Passwörter</h3>'+
+    (list.length?list.map(function(p,i){return '<div class="pwrow"><div class="main"><b>'+esc(p.host)+'</b><small>'+esc(p.user||'(ohne Benutzername)')+'</small><code id="pwv'+i+'">••••••••</code></div>'+
+      '<button class="ib" data-act="pwshow" data-i="'+i+'" aria-label="Zeigen">👁</button><button class="ib" data-act="pwcopy" data-i="'+i+'" aria-label="Kopieren">'+ic('copy')+'</button><button class="ib" data-act="pwdel" data-i="'+i+'" aria-label="Löschen">'+ic('trash')+'</button></div>';}).join(''):'<p class="hint">Noch keine Passwörter gespeichert. Melde dich auf einer Seite an, dann fragt Fox Browser.</p>')+
+    (never.length?'<p class="lbl" style="margin:8px 0 0">Nie speichern für</p>'+never.map(function(h,i){return '<div class="pwrow"><div class="main"><b>'+esc(h)+'</b></div><button class="ib" data-act="pwnevdel" data-i="'+i+'" aria-label="Entfernen">'+ic('x')+'</button></div>';}).join(''):'')+
+    '<p class="hint">Die Passwörter liegen verschlüsselt im Schlüsselspeicher von Android und verlassen das Handy nicht.</p>');
+}
+var pwList=[],pwNeverL=[];
+function pwSheetRefresh(){
+  /* Liste neu zeichnen, ohne erneut zu entsperren */
+  var list=pwList,never=pwNeverL;
+  $('#sheet').innerHTML='<div class="grip"></div><h3>Gespeicherte Passwörter</h3>'+
+    (list.length?list.map(function(p,i){return '<div class="pwrow"><div class="main"><b>'+esc(p.host)+'</b><small>'+esc(p.user||'(ohne Benutzername)')+'</small><code id="pwv'+i+'">••••••••</code></div>'+
+      '<button class="ib" data-act="pwshow" data-i="'+i+'" aria-label="Zeigen">👁</button><button class="ib" data-act="pwcopy" data-i="'+i+'" aria-label="Kopieren">'+ic('copy')+'</button><button class="ib" data-act="pwdel" data-i="'+i+'" aria-label="Löschen">'+ic('trash')+'</button></div>';}).join(''):'<p class="hint">Keine Passwörter gespeichert.</p>')+
+    (never.length?'<p class="lbl" style="margin:8px 0 0">Nie speichern für</p>'+never.map(function(h,i){return '<div class="pwrow"><div class="main"><b>'+esc(h)+'</b></div><button class="ib" data-act="pwnevdel" data-i="'+i+'" aria-label="Entfernen">'+ic('x')+'</button></div>';}).join(''):'');
 }
 
 /* Sichern */
@@ -611,7 +682,7 @@ var urlEl=$('#url');
 urlEl.addEventListener('focus',function(){
   editing=true;
   if(T&&!isBlank(T))urlEl.value=T.url;
-  setTimeout(function(){urlEl.select();},0);
+  var v0=urlEl.value;setTimeout(function(){if(urlEl.value===v0)urlEl.select();},0);
   renderSugg(urlEl.value==(T&&T.url)?'':urlEl.value);syncNative();
 });
 urlEl.addEventListener('blur',function(){setTimeout(function(){if(document.activeElement===urlEl)return;editing=false;renderTop();syncNative();},200);});
@@ -698,6 +769,15 @@ document.addEventListener('click',async function(e){
     case 'clrdata':if(K){await K.clearData({cookies:true});toast('Cookies und Zwischenspeicher gelöscht.');}break;
     case 'upd':checkUpdate(true);break;
     case 'updgo':doUpdate();break;
+    case 'pwsave':if(pwState){try{await K.pwSave({token:pwState.token});toast('Passwort gespeichert.');}catch(x){toast('Speichern fehlgeschlagen: '+errText(x).slice(0,80));}}pwBar(null);break;
+    case 'pwnever':if(pwState){try{await K.pwNever({token:pwState.token});}catch(x){}toast('Für diese Seite wird nicht mehr gefragt.');}pwBar(null);break;
+    case 'pwx':if(pwState&&pwState.kind==='fill')pwDismiss=pwState.host+'|'+(T&&T.url);pwBar(null);break;
+    case 'pwfill':if(pwState&&T&&T.nid){try{var fr=await K.pwFill({id:T.nid,user:pwState.users[i]});toast(fr&&fr.ok?'Eingefügt.':'Kein Login-Feld gefunden.');}catch(x){toast(errText(x).slice(0,80));}}pwDismiss=pwState?pwState.host+'|'+(T&&T.url):'';pwBar(null);break;
+    case 'pwlist':pwSheet();break;
+    case 'pwshow':{var el=$('#pwv'+i);if(el)el.textContent=el.textContent.indexOf('•')===0?pwList[i].pass:'••••••••';break;}
+    case 'pwcopy':K.copy({text:pwList[i].pass});toast('Passwort kopiert.');break;
+    case 'pwdel':if(confirm('Passwort für '+pwList[i].host+' löschen?')){await K.pwDelete({host:pwList[i].host,user:pwList[i].user});pwList.splice(i,1);pwSheetRefresh();}break;
+    case 'pwnevdel':await K.pwDelete({host:pwNeverL[i],never:true});pwNeverL.splice(i,1);pwSheetRefresh();break;
     case 'backup':backupSheet();break;
     case 'bkexp':{var ex=exportData();if(K){try{await K.copy({text:ex});}catch(x){}K.share({url:ex,title:'Fox Browser Sicherung'});toast('In die Zwischenablage kopiert.');}break;}
     case 'bkimp':importData($('#bk_t').value);break;
@@ -736,7 +816,7 @@ listen('scroll',function(e){
 });
 listen('tab',function(e){
   var t=byN[e.id];if(!t)return;
-  if(t===T&&e.progress<=10)showBars();
+  if(t===T&&e.progress<=10){showBars();if(pwState&&pwState.kind==='fill')pwBar(null);}
   if(e.url!=null&&e.url!=='')t.url=e.url;
   t.title=e.title||t.title;t.progress=e.progress;t.loading=!!e.loading;t.back=!!e.back;t.fwd=!!e.fwd;
   if(t===T)renderTop();
