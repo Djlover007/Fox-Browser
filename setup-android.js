@@ -61,15 +61,20 @@ xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity"[^>]*?)android:l
 if (!/android:launchMode="singleTask"/.test(xml)) xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:launchMode="singleTask"');
 if (!/supportsPictureInPicture/.test(xml)) xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:supportsPictureInPicture="true"\n            android:resizeableActivity="true"');
 {
-  const m = xml.match(/(<activity[^>]*?android:name="\.MainActivity"[^>]*?android:configChanges=")([^"]*)(")/);
-  if (m) {
-    const need = ['screenSize', 'smallestScreenSize', 'screenLayout', 'orientation'];
-    const have = m[2].split('|');
+  // configChanges kann vor oder nach android:name stehen: das ganze Activity-Tag bearbeiten
+  const tag = (xml.match(/<activity\b[^>]*android:name="\.MainActivity"[^>]*>/) || [])[0];
+  if (!tag) fail('MainActivity-Tag nicht gefunden');
+  const need = ['orientation', 'keyboardHidden', 'keyboard', 'screenSize', 'smallestScreenSize', 'screenLayout', 'uiMode', 'navigation'];
+  let t2;
+  const cm = tag.match(/android:configChanges="([^"]*)"/);
+  if (cm) {
+    const have = cm[1].split('|');
     need.forEach(n => { if (!have.includes(n)) have.push(n); });
-    xml = xml.replace(m[0], m[1] + have.join('|') + m[3]);
+    t2 = tag.replace(cm[0], 'android:configChanges="' + have.join('|') + '"');
   } else {
-    xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|navigation"');
+    t2 = tag.replace('<activity', '<activity\n            android:configChanges="' + need.join('|') + '"');
   }
+  xml = xml.replace(tag, t2);
 }
 if (!/windowSoftInputMode/.test(xml)) xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:windowSoftInputMode="adjustResize"');
 // Als Standard-Browser waehlbar (http/https) + "Teilen an Fox Browser"
