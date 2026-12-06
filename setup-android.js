@@ -149,7 +149,8 @@ if (!g.includes('androidx.webkit')) {
     'dependencies {\n' +
     "    implementation 'androidx.webkit:webkit:1.12.1'\n" +
     "    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'\n" +
-    "    implementation 'androidx.biometric:biometric:1.1.0'\n");
+    "    implementation 'androidx.biometric:biometric:1.1.0'\n" +
+    "    implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'\n");
   if (g2 === g) fail('dependencies { } in build.gradle nicht gefunden');
   g = g2;
   console.log('androidx.webkit eingetragen');
