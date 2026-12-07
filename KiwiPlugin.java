@@ -4,6 +4,22 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.PictureInPictureParams;
 import android.database.Cursor;
+import android.graphics.Rect;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.view.PixelCopy;
+import android.webkit.RenderProcessGoneDetail;
+import android.content.pm.PackageInfo;
+import java.io.Reader;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.io.RandomAccessFile;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.print.PrintAttributes;
@@ -214,6 +230,14 @@ public class KiwiPlugin extends Plugin {
     private View customView;
     private WebChromeClient.CustomViewCallback customCb;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile FoxFilters filters;
+    private volatile boolean useFilters = false;
+    private TextToSpeech tts;
+    private boolean ttsReady;
+    private String ttsLast = "";
+    private PluginCall voiceCall;
+    private ActivityResultLauncher<Intent> voiceLauncher;
+    private final ExecutorService net = Executors.newFixedThreadPool(2);
 
     // ---------------------------------------------------------------- Start
 
@@ -251,21 +275,163 @@ public class KiwiPlugin extends Plugin {
         } catch (Throwable e) {
             permLauncher = null;
         }
+        try {
+            voiceLauncher = getActivity().registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
+                PluginCall c = voiceCall;
+                voiceCall = null;
+                if (c == null) return;
+                if (r.getResultCode() == Activity.RESULT_OK && r.getData() != null) {
+                    ArrayList<String> l = r.getData().getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                    if (l != null && !l.isEmpty()) {
+                        JSObject o = new JSObject();
+                        o.put("text", l.get(0));
+                        c.resolve(o);
+                        return;
+                    }
+                }
+                c.reject("cancel");
+            });
+        } catch (Throwable e) {
+            voiceLauncher = null;
+        }
         Set<String> s = new HashSet<>();
         for (String h : BUILTIN_ADS) s.add(h);
         blocked = s;
-        new Thread(() -> readHostsFile()).start();
+        new Thread(() -> {
+            readHostsFile();
+            readFilters();
+        }).start();
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        try {
+            if (tts != null) tts.shutdown();
+        } catch (Throwable e) {
+            // egal
+        }
+        tts = null;
+        super.handleOnDestroy();
+    }
+
+    // ---------------------------------------------------------------- Fehlerprotokoll
+
+    static File logFile(Context c) {
+        return new File(c.getFilesDir(), "fox.log");
+    }
+
+    static synchronized void logTo(Context c, String msg) {
+        try {
+            File f = logFile(c);
+            if (f.length() > 300000) {
+                RandomAccessFile ra = new RandomAccessFile(f, "r");
+                long keep = 150000;
+                byte[] b = new byte[(int) keep];
+                ra.seek(f.length() - keep);
+                ra.readFully(b);
+                ra.close();
+                FileOutputStream fo = new FileOutputStream(f, false);
+                fo.write(b);
+                fo.close();
+            }
+            String line = new SimpleDateFormat("dd.MM. HH:mm:ss", Locale.GERMANY).format(new Date()) + "  " + msg + "\n";
+            FileOutputStream fo = new FileOutputStream(f, true);
+            fo.write(line.getBytes(StandardCharsets.UTF_8));
+            fo.close();
+        } catch (Throwable e) {
+            // Protokoll ist Nebensache
+        }
+    }
+
+    private void log(String msg) {
+        try {
+            Context c = getContext();
+            if (c != null) logTo(c, msg);
+        } catch (Throwable e) {
+            // egal
+        }
+    }
+
+    @PluginMethod
+    public void logGet(PluginCall call) {
+        JSObject o = new JSObject();
+        try {
+            Context c = getContext();
+            StringBuilder info = new StringBuilder();
+            PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            info.append("Fox Browser ").append(pi.versionName).append(" (").append(Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode).append(")\n");
+            info.append("Android ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append("), ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append("\n");
+            try {
+                PackageInfo wv = WebViewCompat.getCurrentWebViewPackage(c);
+                if (wv != null) info.append("WebView ").append(wv.packageName).append(' ').append(wv.versionName).append("\n");
+            } catch (Throwable e) {
+                // ohne WebView-Version
+            }
+            info.append("Tabs offen: ").append(tabs.size()).append(", Werbeblocker-Hosts: ").append(blocked.size());
+            FoxFilters ff = filters;
+            if (ff != null) info.append(", Filterregeln: ").append(ff.netRules + ff.hostRules).append(" Netz, ").append(ff.cssRules).append(" Ausblenden");
+            o.put("info", info.toString());
+            File f = logFile(c);
+            String text = "";
+            if (f.exists()) {
+                byte[] b = new byte[(int) Math.min(f.length(), 400000)];
+                FileInputStream in = new FileInputStream(f);
+                int off = 0, n;
+                while (off < b.length && (n = in.read(b, off, b.length - off)) > 0) off += n;
+                in.close();
+                text = new String(b, 0, off, StandardCharsets.UTF_8);
+            }
+            o.put("text", text);
+        } catch (Throwable e) {
+            o.put("text", "Protokoll nicht lesbar: " + e.getMessage());
+        }
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void logAdd(PluginCall call) {
+        String t = call.getString("text", "");
+        if (t != null && !t.isEmpty()) log(t.length() > 3000 ? t.substring(0, 3000) : t);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void logClear(PluginCall call) {
+        try {
+            logFile(getContext()).delete();
+        } catch (Throwable e) {
+            // egal
+        }
+        call.resolve();
+    }
+
+    static void onTrim(int level) {
+        if (instance == null) return;
+        if (level == 10 || level == 15 || level >= 60) {
+            instance.log("Wenig Arbeitsspeicher (Stufe " + level + ")");
+            JSObject o = new JSObject();
+            o.put("level", level);
+            instance.notifyListeners("memory", o);
+        }
     }
 
     static void deliver(Intent i) {
         if (i == null) return;
         String url = null;
+        String mode = "";
         if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) url = i.getData().toString();
         else if (Intent.ACTION_SEND.equals(i.getAction())) url = i.getStringExtra(Intent.EXTRA_TEXT);
+        else if (Intent.ACTION_PROCESS_TEXT.equals(i.getAction())) {
+            CharSequence cs = i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT);
+            url = cs == null ? null : cs.toString();
+            String cn = i.getComponent() == null ? "" : i.getComponent().getClassName();
+            mode = cn.endsWith("FoxTranslateText") ? "translate" : "search";
+        }
         if (url == null || url.isEmpty() || instance == null) return;
         i.setAction(Intent.ACTION_MAIN);
         JSObject o = new JSObject();
         o.put("url", url);
+        o.put("mode", mode);
         instance.notifyListeners("intent", o, true);
     }
 
@@ -299,8 +465,12 @@ public class KiwiPlugin extends Plugin {
 
         @JavascriptInterface
         public void state(boolean p) {
+            boolean ch = t.playing != p;
             t.playing = p;
-            main.post(() -> updateAutoPip());
+            main.post(() -> {
+                updateAutoPip();
+                if (ch && tabs.get(t.id) == t) emit(t);
+            });
         }
     }
 
@@ -534,7 +704,114 @@ public class KiwiPlugin extends Plugin {
         JSObject o = new JSObject();
         o.put("blocked", blocked.size());
         o.put("tabs", tabs.size());
+        FoxFilters ff = filters;
+        o.put("filters", ff == null ? 0 : ff.netRules + ff.hostRules + ff.cssRules);
         call.resolve(o);
+    }
+
+    // ---------------------------------------------------------------- Filterlisten (EasyList)
+
+    private static final String[][] FILTER_URLS = {
+        {"https://easylist.to/easylist/easylist.txt", "https://easylist-downloads.adblockplus.org/easylist.txt"},
+        {"https://easylist.to/easylistgermany/easylistgermany.txt", "https://easylist-downloads.adblockplus.org/easylistgermany.txt"}
+    };
+
+    private File filterFile(int i) {
+        return new File(getContext().getFilesDir(), "filter" + i + ".txt");
+    }
+
+    private void readFilters() {
+        try {
+            List<Reader> l = new ArrayList<>();
+            for (int i = 0; i < FILTER_URLS.length; i++) {
+                File f = filterFile(i);
+                if (f.exists() && f.length() > 0) l.add(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8));
+            }
+            if (l.isEmpty()) return;
+            long t0 = System.currentTimeMillis();
+            FoxFilters ff = FoxFilters.parse(l);
+            filters = ff;
+            log("Filterlisten geladen: " + ff.hostRules + " Hosts, " + ff.netRules + " Muster, " + ff.cssRules + " Ausblend-Regeln in "
+                + (System.currentTimeMillis() - t0) + " ms");
+        } catch (Throwable e) {
+            log("Filterlisten nicht lesbar: " + e);
+        }
+    }
+
+    private boolean fetchTo(String[] urls, File dest) {
+        for (String u : urls) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(u).openConnection();
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(40000);
+                c.setRequestProperty("User-Agent", "FoxBrowser");
+                if (c.getResponseCode() != 200) continue;
+                File tmp = new File(dest.getPath() + ".tmp");
+                InputStream in = c.getInputStream();
+                FileOutputStream fo = new FileOutputStream(tmp);
+                byte[] buf = new byte[32768];
+                int n;
+                long total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    fo.write(buf, 0, n);
+                    total += n;
+                }
+                fo.close();
+                in.close();
+                BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(tmp), StandardCharsets.UTF_8));
+                String first = br.readLine();
+                br.close();
+                if (total < 10000 || first == null || !first.contains("Adblock")) {
+                    tmp.delete();
+                    continue;
+                }
+                if (tmp.renameTo(dest)) return true;
+            } catch (Throwable e) {
+                log("Filterliste " + u + ": " + e.getMessage());
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+        return false;
+    }
+
+    @PluginMethod
+    public void loadFilters(final PluginCall call) {
+        new Thread(() -> {
+            int ok = 0;
+            for (int i = 0; i < FILTER_URLS.length; i++) if (fetchTo(FILTER_URLS[i], filterFile(i))) ok++;
+            if (ok == 0 && filters == null) {
+                call.reject("Listen nicht erreichbar");
+                return;
+            }
+            readFilters();
+            FoxFilters ff = filters;
+            JSObject o = new JSObject();
+            o.put("lists", ok);
+            o.put("net", ff == null ? 0 : ff.netRules + ff.hostRules);
+            o.put("css", ff == null ? 0 : ff.cssRules);
+            call.resolve(o);
+        }).start();
+    }
+
+    private WebResourceResponse emptyResponse() {
+        return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+    }
+
+    private void injectFilterCss(WebView v, String url) {
+        FoxFilters ff = filters;
+        if (ff == null || !useFilters || url == null || !url.startsWith("http") || !siteFlag(url, "ab", adblock)) return;
+        try {
+            String h = Uri.parse(url).getHost();
+            if (h == null) return;
+            String css = ff.css(h);
+            if (css.isEmpty()) return;
+            v.evaluateJavascript("(function(c){if(document.getElementById('fox-fl'))return;var s=document.createElement('style');s.id='fox-fl';s.textContent=c;"
+                + "(document.head||document.documentElement).appendChild(s)})(" + JSONObject.quote(css) + ")", null);
+        } catch (Throwable e) {
+            // ohne Ausblenden weiter
+        }
     }
 
     // ---------------------------------------------------------------- Tabs
@@ -590,6 +867,7 @@ public class KiwiPlugin extends Plugin {
         o.put("loading", t.progress < 100);
         o.put("back", t.wv.canGoBack());
         o.put("fwd", t.wv.canGoForward());
+        o.put("playing", t.playing);
         notifyListeners("tab", o);
     }
 
@@ -1311,8 +1589,23 @@ public class KiwiPlugin extends Plugin {
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                if (!r.isForMainFrame() && siteFlag(t.url, "ab", adblock) && isBlocked(r.getUrl().getHost())) {
-                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                if (r.isForMainFrame() || !siteFlag(t.url, "ab", adblock)) return null;
+                String host = r.getUrl().getHost();
+                if (isBlocked(host)) return emptyResponse();
+                FoxFilters ff = filters;
+                if (ff != null && useFilters && host != null) {
+                    String u = r.getUrl().toString();
+                    if (u.startsWith("http")) {
+                        Map<String, String> hd = r.getRequestHeaders();
+                        String acc = hd == null ? null : (hd.containsKey("Accept") ? hd.get("Accept") : hd.get("accept"));
+                        String ph = null;
+                        try {
+                            ph = Uri.parse(t.url).getHost();
+                        } catch (Throwable e) {
+                            ph = null;
+                        }
+                        if (ff.block(u, host, ph, FoxFilters.guessType(u, acc))) return emptyResponse();
+                    }
                 }
                 return null;
             }
@@ -1336,6 +1629,18 @@ public class KiwiPlugin extends Plugin {
                     v.loadUrl(url);
                     return;
                 }
+                if (url != null && url.startsWith("http")) {
+                    WebSettings ws = v.getSettings();
+                    boolean js = siteFlag(url, "js", true);
+                    if (ws.getJavaScriptEnabled() != js) {
+                        ws.setJavaScriptEnabled(js);
+                        v.stopLoading();
+                        v.loadUrl(url);
+                        return;
+                    }
+                    ws.setBlockNetworkImage(!siteFlag(url, "img", true));
+                    if (ws.getAllowFileAccess()) ws.setAllowFileAccess(false);
+                }
                 v.getSettings().setTextZoom(so.optInt("zoom", 100));
                 t.error = false;
                 t.url = url;
@@ -1348,6 +1653,7 @@ public class KiwiPlugin extends Plugin {
                 if (t.startScript == null) v.evaluateJavascript(startScript(), null);
                 boolean dk = siteFlag(url, "dk", dark);
                 if (dk || dark) injectDark(v, dk);
+                injectFilterCss(v, url);
             }
 
             @Override
@@ -1360,6 +1666,7 @@ public class KiwiPlugin extends Plugin {
                 }
                 boolean dk = siteFlag(url, "dk", dark);
                 if (dk || dark) injectDark(v, dk);
+                if (!t.error) injectFilterCss(v, url);
                 if (!t.error && url != null && url.startsWith("http")) runScripts(v, url);
                 if (!t.error && t.id == curId && !pwFor(pwHost(url)).isEmpty()) {
                     v.evaluateJavascript("!!document.querySelector('input[type=password]')", r -> {
@@ -1388,6 +1695,7 @@ public class KiwiPlugin extends Plugin {
                 t.error = true;
                 String d = String.valueOf(e.getDescription());
                 String u = r.getUrl().toString();
+                log("Ladefehler " + e.getErrorCode() + " (" + d + "): " + (t.incognito ? "[Inkognito]" : u));
                 t.url = u;
                 if (t.upgrade != null && u.startsWith("https://") && t.upgrade.equals(r.getUrl().getHost())) {
                     v.loadDataWithBaseURL(u, httpPage(u), "text/html", "utf-8", u);
@@ -1398,7 +1706,26 @@ public class KiwiPlugin extends Plugin {
             }
 
             @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                boolean crash = Build.VERSION.SDK_INT >= 26 && d != null && d.didCrash();
+                log("Seiten-Prozess " + (crash ? "abgestürzt" : "vom System beendet (Speicher)") + ": " + (t.incognito ? "[Inkognito]" : t.url));
+                if (tabs.get(t.id) == t) tabs.remove(t.id);
+                try {
+                    box().removeView(t.holder);
+                    v.destroy();
+                } catch (Throwable e) {
+                    // egal
+                }
+                JSObject o = new JSObject();
+                o.put("id", t.id);
+                o.put("crash", crash);
+                notifyListeners("gone", o);
+                return true;
+            }
+
+            @Override
             public void onReceivedSslError(WebView v, SslErrorHandler h, SslError e) {
+                log("Zertifikatsfehler " + e.getPrimaryError() + ": " + (t.incognito ? "[Inkognito]" : e.getUrl()));
                 h.cancel();
                 t.error = true;
                 String u = e.getUrl();
@@ -1738,6 +2065,7 @@ public class KiwiPlugin extends Plugin {
             o.put("mime", mime == null ? "" : mime);
         } catch (Throwable e) {
             o.put("error", "Download fehlgeschlagen: " + e.getMessage());
+            log("Download fehlgeschlagen: " + e);
         }
         notifyListeners("download", o);
     }
@@ -1753,6 +2081,13 @@ public class KiwiPlugin extends Plugin {
         ui(() -> {
             try {
                 Tab t = createTab(inc, desk);
+                if (url != null && url.startsWith("file:")) {
+                    if (!isOffline(url)) {
+                        call.reject("Datei nicht erlaubt");
+                        return;
+                    }
+                    t.wv.getSettings().setAllowFileAccess(true);
+                }
                 boolean restored = !inc && restore != null && !restore.isEmpty() && restoreFrom(t, restore);
                 if (!restored && url != null && !url.isEmpty()) {
                     t.url = url;
@@ -1812,6 +2147,13 @@ public class KiwiPlugin extends Plugin {
         ui(() -> {
             Tab t = tabs.get(id);
             if (t != null && url != null && !url.isEmpty()) {
+                if (url.startsWith("file:")) {
+                    if (!isOffline(url)) {
+                        call.reject("Datei nicht erlaubt");
+                        return;
+                    }
+                    t.wv.getSettings().setAllowFileAccess(true);
+                }
                 t.url = url;
                 t.wv.loadUrl(url);
             }
@@ -1905,6 +2247,7 @@ public class KiwiPlugin extends Plugin {
         pwOffer = !Boolean.FALSE.equals(call.getBoolean("pwOffer", true));
         autoPip = !Boolean.FALSE.equals(call.getBoolean("autoPip", true));
         httpsOnly = Boolean.TRUE.equals(call.getBoolean("httpsOnly", false));
+        useFilters = Boolean.TRUE.equals(call.getBoolean("filters", false));
         main.post(this::updateAutoPip);
         ui(() -> {
             boolean scr = ab != adblock || cs != cosmetic || ck != cookies;
@@ -2290,6 +2633,553 @@ public class KiwiPlugin extends Plugin {
                 getContext().getContentResolver().delete(Uri.parse(u), null, null);
             }
             call.resolve();
+        } catch (Throwable e) {
+            call.reject(String.valueOf(e.getMessage()));
+        }
+    }
+
+    // ---------------------------------------------------------------- Suchvorschlaege
+
+    @PluginMethod
+    public void suggest(final PluginCall call) {
+        final String q = call.getString("q", "");
+        final String eng = call.getString("engine", "ddg");
+        net.execute(() -> {
+            JSObject res = new JSObject();
+            JSONArray out = new JSONArray();
+            HttpURLConnection c = null;
+            try {
+                String e = java.net.URLEncoder.encode(q == null ? "" : q, "UTF-8");
+                String u;
+                switch (eng == null ? "" : eng) {
+                    case "google":
+                        u = "https://suggestqueries.google.com/complete/search?client=firefox&hl=de&ie=utf-8&oe=utf-8&q=" + e;
+                        break;
+                    case "bing":
+                        u = "https://api.bing.com/osjson.aspx?market=de-DE&query=" + e;
+                        break;
+                    case "brave":
+                        u = "https://search.brave.com/api/suggest?q=" + e;
+                        break;
+                    default:
+                        u = "https://duckduckgo.com/ac/?type=list&kl=de-de&q=" + e;
+                        break;
+                }
+                c = (HttpURLConnection) new URL(u).openConnection();
+                c.setConnectTimeout(4000);
+                c.setReadTimeout(4000);
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) FoxBrowser");
+                c.setRequestProperty("Accept", "application/json, */*");
+                if (c.getResponseCode() == 200) {
+                    String cs = "UTF-8";
+                    String ct = c.getContentType();
+                    if (ct != null) {
+                        java.util.regex.Matcher m = Pattern.compile("charset=([\\w-]+)", Pattern.CASE_INSENSITIVE).matcher(ct);
+                        if (m.find()) cs = m.group(1);
+                    }
+                    InputStream in = c.getInputStream();
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0 && bo.size() < 200000) bo.write(buf, 0, n);
+                    in.close();
+                    String body = new String(bo.toByteArray(), cs).trim();
+                    JSONArray list = null;
+                    if (body.startsWith("[")) {
+                        JSONArray a = new JSONArray(body);
+                        list = a.optJSONArray(1);
+                        if (list == null) list = a;
+                    } else if (body.startsWith("{")) {
+                        list = new JSONObject(body).optJSONArray("suggestions");
+                    }
+                    for (int i = 0; list != null && i < list.length() && out.length() < 6; i++) {
+                        Object x = list.get(i);
+                        String v = null;
+                        if (x instanceof String) v = (String) x;
+                        else if (x instanceof JSONObject) {
+                            JSONObject o = (JSONObject) x;
+                            v = o.optString("phrase", o.optString("value", o.optString("text", "")));
+                        }
+                        if (v != null && !v.isEmpty()) out.put(v);
+                    }
+                }
+            } catch (Throwable ex) {
+                // keine Vorschlaege
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            res.put("list", out);
+            call.resolve(res);
+        });
+    }
+
+    // ---------------------------------------------------------------- Sprachsuche
+
+    @PluginMethod
+    public void voice(final PluginCall call) {
+        ui(() -> {
+            if (voiceLauncher == null) {
+                call.reject("none");
+                return;
+            }
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE");
+            i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Sprich jetzt");
+            i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            if (voiceCall != null) voiceCall.reject("cancel");
+            voiceCall = call;
+            try {
+                voiceLauncher.launch(i);
+            } catch (Throwable e) {
+                voiceCall = null;
+                call.reject("none");
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- Vorlesen
+
+    private void ttsEvent(boolean on) {
+        JSObject o = new JSObject();
+        o.put("on", on);
+        notifyListeners("speak", o);
+    }
+
+    private void speakNow(String text, String lang) {
+        tts.stop();
+        Locale loc = lang == null || lang.isEmpty() ? Locale.GERMAN : Locale.forLanguageTag(lang);
+        try {
+            if (tts.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE) tts.setLanguage(loc);
+            else tts.setLanguage(Locale.GERMAN);
+        } catch (Throwable e) {
+            // Standardsprache
+        }
+        int max = Math.max(500, Math.min(3500, TextToSpeech.getMaxSpeechInputLength() - 20));
+        List<String> parts = new ArrayList<>();
+        String rest = text.replaceAll("\\s+", " ").trim();
+        while (rest.length() > max) {
+            int cut = -1;
+            for (String sep : new String[] {". ", "! ", "? ", "; ", ", ", " "}) {
+                cut = rest.lastIndexOf(sep, max);
+                if (cut > max / 3) {
+                    cut += sep.length();
+                    break;
+                }
+                cut = -1;
+            }
+            if (cut <= 0) cut = max;
+            parts.add(rest.substring(0, cut));
+            rest = rest.substring(cut).trim();
+        }
+        if (!rest.isEmpty()) parts.add(rest);
+        if (parts.isEmpty()) {
+            ttsEvent(false);
+            return;
+        }
+        ttsLast = "fox" + (parts.size() - 1) + "_" + System.nanoTime();
+        String pre = ttsLast.substring(ttsLast.indexOf('_'));
+        for (int i = 0; i < parts.size(); i++) {
+            String id = i == parts.size() - 1 ? ttsLast : "fox" + i + pre;
+            tts.speak(parts.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, id);
+        }
+    }
+
+    @PluginMethod
+    public void speak(final PluginCall call) {
+        final String text = call.getString("text", "");
+        final String lang = call.getString("lang", "");
+        ui(() -> {
+            try {
+                if (text == null || text.trim().isEmpty()) {
+                    call.reject("leer");
+                    return;
+                }
+                if (tts != null && ttsReady) {
+                    speakNow(text, lang);
+                    call.resolve();
+                    return;
+                }
+                if (tts != null) {
+                    call.reject("busy");
+                    return;
+                }
+                tts = new TextToSpeech(getContext(), st -> main.post(() -> {
+                    ttsReady = st == TextToSpeech.SUCCESS;
+                    if (!ttsReady) {
+                        try {
+                            tts.shutdown();
+                        } catch (Throwable e) {
+                            // egal
+                        }
+                        tts = null;
+                        call.reject("Keine Sprachausgabe auf dem Handy");
+                        return;
+                    }
+                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override
+                        public void onStart(String id) {
+                            if (id != null && id.startsWith("fox0")) ttsEvent(true);
+                        }
+
+                        @Override
+                        public void onDone(String id) {
+                            if (id != null && id.equals(ttsLast)) ttsEvent(false);
+                        }
+
+                        @Override
+                        public void onError(String id) {
+                            ttsEvent(false);
+                        }
+
+                        @Override
+                        public void onStop(String id, boolean interrupted) {
+                            if (id != null && id.equals(ttsLast)) ttsEvent(false);
+                        }
+                    });
+                    speakNow(text, lang);
+                    call.resolve();
+                }));
+            } catch (Throwable e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void speakStop(PluginCall call) {
+        ui(() -> {
+            try {
+                if (tts != null) tts.stop();
+            } catch (Throwable e) {
+                // egal
+            }
+            ttsEvent(false);
+            call.resolve();
+        });
+    }
+
+    // ---------------------------------------------------------------- Offline-Seiten
+
+    private File offDir() {
+        File d = new File(getContext().getFilesDir(), "offline");
+        d.mkdirs();
+        return d;
+    }
+
+    private boolean isOffline(String url) {
+        try {
+            String path = Uri.parse(url).getPath();
+            if (path == null) return false;
+            return new File(path).getCanonicalPath().startsWith(offDir().getCanonicalPath() + File.separator);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    @PluginMethod
+    public void offlineSave(final PluginCall call) {
+        final int id = call.getInt("id", -1);
+        ui(() -> {
+            final Tab t = tabs.get(id);
+            if (t == null) {
+                call.reject("Kein Tab");
+                return;
+            }
+            final File f = new File(offDir(), System.currentTimeMillis() + ".mht");
+            try {
+                t.wv.saveWebArchive(f.getAbsolutePath(), false, v -> {
+                    if (v == null || !f.exists()) {
+                        call.reject("Speichern ging nicht");
+                        return;
+                    }
+                    JSObject o = new JSObject();
+                    o.put("url", Uri.fromFile(f).toString());
+                    o.put("size", f.length());
+                    call.resolve(o);
+                });
+            } catch (Throwable e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void offlineDelete(PluginCall call) {
+        String url = call.getString("url", "");
+        try {
+            if (isOffline(url)) new File(Uri.parse(url).getPath()).delete();
+        } catch (Throwable e) {
+            // egal
+        }
+        call.resolve();
+    }
+
+    // ---------------------------------------------------------------- Dateien speichern (Download, Bilder)
+
+    private String saveBytes(boolean picture, String name, String mime, byte[] data) throws Exception {
+        String n = safeName(name);
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentResolver cr = getContext().getContentResolver();
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.MediaColumns.DISPLAY_NAME, n);
+            cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            cv.put(MediaStore.MediaColumns.RELATIVE_PATH, picture ? Environment.DIRECTORY_PICTURES + "/Fox Browser" : Environment.DIRECTORY_DOWNLOADS);
+            Uri u = cr.insert(picture ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI : MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            if (u == null) throw new Exception("Kein Speicherplatz");
+            OutputStream o = cr.openOutputStream(u);
+            if (o == null) throw new Exception("Datei nicht beschreibbar");
+            o.write(data);
+            o.close();
+            return u.toString();
+        }
+        File dir = Environment.getExternalStoragePublicDirectory(picture ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_DOWNLOADS);
+        if (picture) dir = new File(dir, "Fox Browser");
+        File f;
+        try {
+            dir.mkdirs();
+            f = unique(dir, n);
+            FileOutputStream fo = new FileOutputStream(f);
+            fo.write(data);
+            fo.close();
+        } catch (Throwable e) {
+            dir = getContext().getExternalFilesDir(picture ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_DOWNLOADS);
+            dir.mkdirs();
+            f = unique(dir, n);
+            FileOutputStream fo = new FileOutputStream(f);
+            fo.write(data);
+            fo.close();
+        }
+        return "file:" + f.getAbsolutePath();
+    }
+
+    @PluginMethod
+    public void saveFile(final PluginCall call) {
+        final String name = call.getString("name", "fox.txt");
+        final String mime = call.getString("mime", "text/plain");
+        final String text = call.getString("text", "");
+        new Thread(() -> {
+            try {
+                String u = saveBytes(false, name, mime, text.getBytes(StandardCharsets.UTF_8));
+                JSObject o = new JSObject();
+                o.put("uri", u);
+                o.put("name", safeName(name));
+                o.put("mime", mime);
+                o.put("size", text.getBytes(StandardCharsets.UTF_8).length);
+                call.resolve(o);
+            } catch (Throwable e) {
+                log("Datei speichern: " + e);
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        }).start();
+    }
+
+    // ---------------------------------------------------------------- Ganze Seite als Bild
+
+    private static final String FIX_HIDE =
+        "(function(){var a=[];try{var all=document.body?document.body.getElementsByTagName('*'):[];for(var i=0;i<all.length&&i<20000;i++){var e=all[i];"
+        + "var p=getComputedStyle(e).position;if(p==='fixed'||p==='sticky'){a.push([e,e.style.getPropertyValue('visibility'),e.style.getPropertyPriority('visibility')]);"
+        + "e.style.setProperty('visibility','hidden','important')}}}catch(x){}window.__foxFix=a})()";
+    private static final String FIX_SHOW =
+        "(function(){(window.__foxFix||[]).forEach(function(x){try{if(x[1])x[0].style.setProperty('visibility',x[1],x[2]);else x[0].style.removeProperty('visibility')}catch(e){}});window.__foxFix=null})()";
+
+    class Shot {
+        final Tab t;
+        final PluginCall call;
+        WebView wv;
+        int w, vh, y0, lastSy = -1, bottom;
+        float scale;
+        Bitmap out;
+        Canvas cv;
+        boolean hid, cut;
+
+        Shot(Tab t, PluginCall call) {
+            this.t = t;
+            this.call = call;
+        }
+
+        @SuppressWarnings("deprecation")
+        int total() {
+            return Math.max(vh, (int) (wv.getContentHeight() * wv.getScale()));
+        }
+
+        void start() {
+            wv = t.wv;
+            w = wv.getWidth();
+            vh = wv.getHeight();
+            y0 = wv.getScrollY();
+            scale = Math.min(1f, 1080f / w);
+            int maxH = 14000;
+            int outH = (int) (total() * scale);
+            if (outH > maxH) {
+                outH = maxH;
+                cut = true;
+            }
+            try {
+                out = Bitmap.createBitmap(Math.max(1, Math.round(w * scale)), Math.max(1, outH), Bitmap.Config.RGB_565);
+            } catch (Throwable e) {
+                call.reject("Zu wenig Speicher für das Bild");
+                return;
+            }
+            cv = new Canvas(out);
+            cv.drawColor(0xFFFFFFFF);
+            wv.scrollTo(0, 0);
+            main.postDelayed(this::grab, 450);
+        }
+
+        void capture(final ValueCallback<Bitmap> cb) {
+            final Bitmap b = Bitmap.createBitmap(w, vh, Bitmap.Config.ARGB_8888);
+            if (Build.VERSION.SDK_INT >= 26) {
+                int[] loc = new int[2];
+                wv.getLocationInWindow(loc);
+                try {
+                    PixelCopy.request(getActivity().getWindow(), new Rect(loc[0], loc[1], loc[0] + w, loc[1] + vh), b,
+                        r -> cb.onReceiveValue(r == PixelCopy.SUCCESS ? b : null), main);
+                    return;
+                } catch (Throwable e) {
+                    // weiter mit Zeichnen
+                }
+            }
+            try {
+                Canvas c = new Canvas(b);
+                c.translate(-wv.getScrollX(), -wv.getScrollY());
+                wv.draw(c);
+                cb.onReceiveValue(b);
+            } catch (Throwable e) {
+                cb.onReceiveValue(null);
+            }
+        }
+
+        void grab() {
+            if (!tabs.containsKey(t.id)) {
+                call.reject("Tab geschlossen");
+                return;
+            }
+            final int sy = wv.getScrollY();
+            capture(b -> {
+                if (b == null) {
+                    finish(false);
+                    return;
+                }
+                cv.save();
+                cv.scale(scale, scale);
+                cv.drawBitmap(b, 0, sy, null);
+                cv.restore();
+                b.recycle();
+                bottom = Math.max(bottom, sy + vh);
+                if (!hid) {
+                    hid = true;
+                    wv.evaluateJavascript(FIX_HIDE, null);
+                }
+                int tot = total();
+                if (sy == lastSy || sy + vh >= tot || (sy + vh) * scale >= out.getHeight()) {
+                    if ((sy + vh) * scale >= out.getHeight() && sy + vh < tot) cut = true;
+                    finish(true);
+                    return;
+                }
+                lastSy = sy;
+                wv.scrollTo(0, sy + vh);
+                main.postDelayed(this::grab, 380);
+            });
+        }
+
+        void finish(final boolean ok) {
+            wv.evaluateJavascript(FIX_SHOW, null);
+            wv.scrollTo(0, y0);
+            if (!ok) {
+                out.recycle();
+                call.reject("Bildschirmfoto ging nicht");
+                return;
+            }
+            final int h = Math.max(1, Math.min(out.getHeight(), (int) (bottom * scale)));
+            final String title = t.title;
+            new Thread(() -> {
+                try {
+                    Bitmap fin = h < out.getHeight() ? Bitmap.createBitmap(out, 0, 0, out.getWidth(), h) : out;
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                    fin.compress(Bitmap.CompressFormat.JPEG, 88, bo);
+                    if (fin != out) fin.recycle();
+                    out.recycle();
+                    String nm = "Fox " + new SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.GERMANY).format(new Date()) + ".jpg";
+                    byte[] data = bo.toByteArray();
+                    String u = saveBytes(true, nm, "image/jpeg", data);
+                    JSObject o = new JSObject();
+                    o.put("uri", u);
+                    o.put("name", nm);
+                    o.put("mime", "image/jpeg");
+                    o.put("size", data.length);
+                    o.put("cut", cut);
+                    call.resolve(o);
+                } catch (Throwable e) {
+                    log("Bildschirmfoto: " + e);
+                    call.reject(String.valueOf(e.getMessage()));
+                }
+            }).start();
+        }
+    }
+
+    @PluginMethod
+    public void shot(final PluginCall call) {
+        final int id = call.getInt("id", -1);
+        ui(() -> {
+            Tab t = tabs.get(id);
+            if (t == null || t.holder.getVisibility() != View.VISIBLE || t.wv.getWidth() == 0 || t.wv.getHeight() == 0) {
+                call.reject("Seite nicht sichtbar");
+                return;
+            }
+            new Shot(t, call).start();
+        });
+    }
+
+    // ---------------------------------------------------------------- Passwoerter einlesen
+
+    @PluginMethod
+    public void pwImport(PluginCall call) {
+        try {
+            JSONArray in = new JSONArray(call.getString("json", "[]"));
+            int add = 0, upd = 0, skip = 0;
+            synchronized (this) {
+                JSONArray a = pw().getJSONArray("list");
+                for (int i = 0; i < in.length(); i++) {
+                    JSONObject x = in.optJSONObject(i);
+                    if (x == null) continue;
+                    String h = x.optString("url", x.optString("host", ""));
+                    h = h.contains("://") ? pwHost(h) : h.toLowerCase().replaceFirst("^(www|m)\\.", "");
+                    String u = x.optString("user", "").trim(), p = x.optString("pass", "");
+                    if (h.isEmpty() || p.isEmpty() || p.length() > 500) {
+                        skip++;
+                        continue;
+                    }
+                    JSONObject hit = null;
+                    for (int k = 0; k < a.length(); k++) {
+                        JSONObject o = a.optJSONObject(k);
+                        if (o != null && o.optString("host").equals(h) && o.optString("user").equals(u)) hit = o;
+                    }
+                    if (hit != null) {
+                        if (hit.optString("pass").equals(p)) {
+                            skip++;
+                        } else {
+                            hit.put("pass", p);
+                            hit.put("t", System.currentTimeMillis());
+                            upd++;
+                        }
+                    } else {
+                        JSONObject o = new JSONObject();
+                        o.put("host", h);
+                        o.put("user", u);
+                        o.put("pass", p);
+                        o.put("t", System.currentTimeMillis());
+                        a.put(o);
+                        add++;
+                    }
+                }
+                pwSaveAll();
+            }
+            JSObject o = new JSObject();
+            o.put("added", add);
+            o.put("updated", upd);
+            o.put("skipped", skip);
+            call.resolve(o);
         } catch (Throwable e) {
             call.reject(String.valueOf(e.getMessage()));
         }

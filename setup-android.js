@@ -23,7 +23,7 @@ const pkg = (fs.readFileSync(generated, 'utf8').match(/^\s*package\s+([\w.]+)\s*
 if (!pkg) fail('Paketname nicht lesbar');
 console.log('Android-Paket: ' + pkg);
 
-for (const f of ['MainActivity.java', 'KiwiPlugin.java', 'UpdatePlugin.java']) {
+for (const f of ['MainActivity.java', 'KiwiPlugin.java', 'UpdatePlugin.java', 'FoxFilters.java']) {
   const src = fs.readFileSync(f, 'utf8').replace(/^\s*package\s+[\w.]+\s*;/m, 'package ' + pkg + ';');
   fs.writeFileSync(path.join(dir, f), src);
   console.log('kopiert: ' + f);
@@ -54,6 +54,9 @@ if (!xml.includes('<queries>')) {
     '        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="mailto" /></intent>\n' +
     '        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="tel" /></intent>\n' +
     '        <package android:name="de.foxloader.app" />\n' +
+    '        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>\n' +
+    '        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>\n' +
+    '        <intent><action android:name="android.intent.action.PROCESS_TEXT" /><data android:mimeType="text/plain" /></intent>\n' +
     '    </queries>\n</manifest>');
 }
 // Nur eine Fenster-Instanz, Links von anderen Apps kommen in dieselbe App; Tastatur schiebt die Oberflaeche hoch
@@ -99,6 +102,21 @@ if (!xml.includes('android.intent.category.APP_BROWSER')) {
   if (xml2 === xml) fail('MainActivity im Manifest nicht gefunden');
   xml = xml2;
   console.log('Standard-Browser-Eintraege gesetzt');
+}
+// Markierter Text: "Mit Fox suchen" / "Mit Fox übersetzen" im Auswahlmenue (auch in anderen Apps)
+if (!xml.includes('FoxSearchText')) {
+  const alias = (cls, label) =>
+    '        <activity-alias android:name=".' + cls + '" android:targetActivity=".MainActivity" android:label="' + label + '" android:exported="true">\n' +
+    '            <intent-filter>\n' +
+    '                <action android:name="android.intent.action.PROCESS_TEXT" />\n' +
+    '                <category android:name="android.intent.category.DEFAULT" />\n' +
+    '                <data android:mimeType="text/plain" />\n' +
+    '            </intent-filter>\n' +
+    '        </activity-alias>\n';
+  const xml2 = xml.replace(/(<activity[^>]*?android:name="\.MainActivity"[\s\S]*?<\/activity>)/,
+    '$1\n' + alias('FoxSearchText', 'Mit Fox suchen') + alias('FoxTranslateText', 'Mit Fox übersetzen'));
+  if (xml2 === xml) fail('Auswahlmenue-Eintraege nicht gesetzt');
+  xml = xml2;
 }
 if (!xml.includes('foxupdate')) {
   xml = xml.replace('</application>',
