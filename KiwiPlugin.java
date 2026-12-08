@@ -3,6 +3,18 @@ package de.foxbrowser.app;
 import android.Manifest;
 import android.app.Activity;
 import android.app.PictureInPictureParams;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.pm.ActivityInfo;
+import android.graphics.BitmapFactory;
+import android.graphics.Typeface;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import java.security.MessageDigest;
+import java.util.Arrays;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.speech.RecognizerIntent;
@@ -188,7 +200,10 @@ public class KiwiPlugin extends Plugin {
         WebView wv;
         boolean incognito, desktop, error;
         volatile boolean playing;
+        volatile boolean media;
         boolean isolated;
+        String lastClean = "";
+        long lastCleanAt;
         String upgrade;
         JavaScriptReplyProxy fillProxy;
         String fillHost = "";
@@ -238,6 +253,17 @@ public class KiwiPlugin extends Plugin {
     private PluginCall voiceCall;
     private ActivityResultLauncher<Intent> voiceLauncher;
     private final ExecutorService net = Executors.newFixedThreadPool(2);
+    private volatile boolean bgPlay = true, clean = true, gpc = true, forceZoom = false, landscape = true;
+    private volatile int textZoom = 100;
+    private boolean orientSet = false;
+    // Hintergrund-Wiedergabe
+    private MediaSession msess;
+    private Tab mediaTab;
+    private String mTitle = "", mArtist = "", mArtFor = "";
+    private Bitmap mArt;
+    private long mPos, mDur, mPausedAt;
+    private float mRate = 1f;
+    private boolean mPlaying, mHasNext, mHasPrev, serviceOn;
 
     // ---------------------------------------------------------------- Start
 
@@ -301,6 +327,57 @@ public class KiwiPlugin extends Plugin {
             readHostsFile();
             readFilters();
         }).start();
+        main.post(this::setupShortcuts);
+    }
+
+    // Lange auf das App-Symbol druecken: Neuer Tab, Inkognito, QR-Code
+    private void setupShortcuts() {
+        try {
+            Context c = getContext();
+            List<ShortcutInfoCompat> l = new ArrayList<>();
+            l.add(scInfo(c, "newtab", "Neuer Tab", "+", false));
+            l.add(scInfo(c, "incognito", "Inkognito-Tab", "\uD83D\uDD76", false));
+            l.add(scInfo(c, "qr", "QR-Code scannen", "", true));
+            ShortcutManagerCompat.setDynamicShortcuts(c, l);
+        } catch (Throwable e) {
+            log("Kurzbefehle: " + e);
+        }
+    }
+
+    private ShortcutInfoCompat scInfo(Context c, String id, String label, String glyph, boolean qr) {
+        Bitmap b = Bitmap.createBitmap(216, 216, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(b);
+        cv.drawColor(0xFFE8640C);
+        Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        pt.setColor(0xFFFFFFFF);
+        if (qr) {
+            pt.setStyle(Paint.Style.STROKE);
+            pt.setStrokeWidth(7);
+            float[][] at = {{66, 66}, {122, 66}, {66, 122}};
+            for (float[] a : at) {
+                cv.drawRect(a[0], a[1], a[0] + 28, a[1] + 28, pt);
+            }
+            pt.setStyle(Paint.Style.FILL);
+            for (float[] a : at) cv.drawRect(a[0] + 9, a[1] + 9, a[0] + 19, a[1] + 19, pt);
+            cv.drawRect(124, 124, 136, 136, pt);
+            cv.drawRect(140, 140, 152, 152, pt);
+            cv.drawRect(124, 140, 132, 148, pt);
+            cv.drawRect(144, 124, 152, 132, pt);
+        } else {
+            pt.setTextAlign(Paint.Align.CENTER);
+            pt.setTypeface(Typeface.DEFAULT_BOLD);
+            pt.setTextSize(glyph.equals("+") ? 96 : 70);
+            Paint.FontMetrics fm = pt.getFontMetrics();
+            cv.drawText(glyph, 108, 108 - (fm.ascent + fm.descent) / 2, pt);
+        }
+        Intent i = new Intent(c, getActivity().getClass());
+        i.setAction("de.foxbrowser.SHORTCUT");
+        i.putExtra("fox_shortcut", id);
+        return new ShortcutInfoCompat.Builder(c, "fox_" + id)
+            .setShortLabel(label)
+            .setIcon(IconCompat.createWithAdaptiveBitmap(b))
+            .setIntent(i)
+            .build();
     }
 
     @Override
@@ -419,6 +496,16 @@ public class KiwiPlugin extends Plugin {
         if (i == null) return;
         String url = null;
         String mode = "";
+        if ("de.foxbrowser.SHORTCUT".equals(i.getAction())) {
+            if (instance == null) return;
+            String sc = i.getStringExtra("fox_shortcut");
+            i.setAction(Intent.ACTION_MAIN);
+            JSObject o = new JSObject();
+            o.put("url", "");
+            o.put("mode", sc == null ? "newtab" : sc);
+            instance.notifyListeners("intent", o, true);
+            return;
+        }
         if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) url = i.getData().toString();
         else if (Intent.ACTION_SEND.equals(i.getAction())) url = i.getStringExtra(Intent.EXTRA_TEXT);
         else if (Intent.ACTION_PROCESS_TEXT.equals(i.getAction())) {
@@ -436,6 +523,11 @@ public class KiwiPlugin extends Plugin {
     }
 
     // ---------------------------------------------------------------- Bild-im-Bild
+
+    private static final String ORIENT_JS =
+        "(function(){try{var e=document.fullscreenElement||document.webkitFullscreenElement;if(e&&e.tagName==='IFRAME')return 'frame';"
+        + "var v=e?(e.tagName==='VIDEO'?e:e.querySelector('video')):null;if(!v){var vs=document.querySelectorAll('video');"
+        + "for(var i=0;i<vs.length;i++)if(!vs[i].paused){v=vs[i];break}}return v&&v.videoWidth?v.videoWidth+'x'+v.videoHeight:''}catch(x){return ''}})()";
 
     private static final String PIP_JS =
         "(function(on){var o=document.getElementById('fox-pip');if(o)o.remove();"
@@ -472,6 +564,382 @@ public class KiwiPlugin extends Plugin {
                 if (ch && tabs.get(t.id) == t) emit(t);
             });
         }
+
+        @JavascriptInterface
+        public void media(final boolean p, final String title, final String artist, final String art,
+                          final double pos, final double dur, final double rate, final boolean next, final boolean prev) {
+            main.post(() -> mediaReport(t, p, title, artist, art, pos, dur, rate, next, prev));
+        }
+    }
+
+    // ---------------------------------------------------------------- Hintergrund-Wiedergabe
+
+    private static boolean fin(double d) {
+        return !Double.isNaN(d) && !Double.isInfinite(d);
+    }
+
+    private void mediaReport(Tab t, boolean p, String title, String artist, String art, double pos, double dur, double rate,
+                             boolean nx, boolean pv) {
+        if (tabs.get(t.id) != t) return;
+        boolean ch = t.media != p;
+        t.media = p;
+        if (ch) emit(t);
+        if (!p && mediaTab != t) return;
+        if (p) mediaTab = t;
+        mPlaying = p;
+        String host = pwHost(t.url);
+        if (t.incognito) {
+            mTitle = "Inkognito-Tab";
+            mArtist = "Fox Browser";
+            art = "";
+        } else {
+            mTitle = title != null && !title.trim().isEmpty() ? title.trim() : (t.title != null && !t.title.isEmpty() ? t.title : host);
+            mArtist = artist != null && !artist.trim().isEmpty() ? artist.trim() : host;
+        }
+        mPos = fin(pos) && pos > 0 ? (long) (pos * 1000) : 0;
+        mDur = fin(dur) && dur > 0 ? (long) (dur * 1000) : 0;
+        mRate = fin(rate) && rate > 0 ? (float) rate : 1f;
+        mHasNext = nx;
+        mHasPrev = pv;
+        if (p) {
+            mPausedAt = 0;
+        } else {
+            mPausedAt = System.currentTimeMillis();
+            final long at = mPausedAt;
+            main.postDelayed(() -> {
+                if (!mPlaying && mPausedAt == at) mediaStop();
+            }, 10 * 60 * 1000);
+        }
+        String a = art == null ? "" : art;
+        if (!a.equals(mArtFor)) {
+            mArtFor = a;
+            mArt = null;
+            if (a.startsWith("http")) loadArt(a);
+        }
+        mediaRefresh();
+    }
+
+    private void loadArt(final String u) {
+        net.execute(() -> {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) FoxBrowser");
+                InputStream in = c.getInputStream();
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    bo.write(buf, 0, n);
+                    if (bo.size() > 3000000) break;
+                }
+                in.close();
+                byte[] d = bo.toByteArray();
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(d, 0, d.length, o);
+                int sz = 1;
+                while (Math.max(o.outWidth, o.outHeight) / sz > 640) sz *= 2;
+                o = new BitmapFactory.Options();
+                o.inSampleSize = sz;
+                final Bitmap b = BitmapFactory.decodeByteArray(d, 0, d.length, o);
+                if (b == null) return;
+                main.post(() -> {
+                    if (!u.equals(mArtFor)) return;
+                    mArt = b;
+                    mediaRefresh();
+                });
+            } catch (Throwable e) {
+                // ohne Bild
+            }
+        });
+    }
+
+    private void mediaRefresh() {
+        Tab t = mediaTab;
+        if (t == null || !bgPlay || tabs.get(t.id) != t) {
+            mediaStop();
+            return;
+        }
+        try {
+            if (msess == null) {
+                msess = new MediaSession(getContext(), "FoxBrowser");
+                msess.setCallback(new MediaSession.Callback() {
+                    @Override
+                    public void onPlay() {
+                        doMedia("play");
+                    }
+
+                    @Override
+                    public void onPause() {
+                        doMedia("pause");
+                    }
+
+                    @Override
+                    public void onStop() {
+                        doMedia("stop");
+                    }
+
+                    @Override
+                    public void onFastForward() {
+                        doMedia("ff");
+                    }
+
+                    @Override
+                    public void onRewind() {
+                        doMedia("rew");
+                    }
+
+                    @Override
+                    public void onSkipToNext() {
+                        doMedia("next");
+                    }
+
+                    @Override
+                    public void onSkipToPrevious() {
+                        doMedia("prev");
+                    }
+
+                    @Override
+                    public void onSeekTo(long pos) {
+                        Tab m = mediaTab;
+                        if (m != null && tabs.get(m.id) == m)
+                            m.wv.evaluateJavascript("window.__foxMedia&&__foxMedia('seekto'," + (pos / 1000.0) + ")", null);
+                    }
+
+                    @Override
+                    public void onCustomAction(String action, Bundle extras) {
+                        doMedia(action);
+                    }
+                }, main);
+            }
+            MediaMetadata.Builder mb = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, mTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, mArtist);
+            if (mDur > 0) mb.putLong(MediaMetadata.METADATA_KEY_DURATION, mDur);
+            if (mArt != null) mb.putBitmap(MediaMetadata.METADATA_KEY_ART, mArt);
+            msess.setMetadata(mb.build());
+            long acts = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                | PlaybackState.ACTION_STOP | PlaybackState.ACTION_FAST_FORWARD | PlaybackState.ACTION_REWIND;
+            if (mDur > 0) acts |= PlaybackState.ACTION_SEEK_TO;
+            if (mHasNext) acts |= PlaybackState.ACTION_SKIP_TO_NEXT;
+            if (mHasPrev) acts |= PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+            PlaybackState.Builder pb = new PlaybackState.Builder()
+                .setActions(acts)
+                .setState(mPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, mPos, mPlaying ? mRate : 0f);
+            if (!mHasPrev) pb.addCustomAction(new PlaybackState.CustomAction.Builder("rew", "10 s zurück", android.R.drawable.ic_media_rew).build());
+            if (!mHasNext) pb.addCustomAction(new PlaybackState.CustomAction.Builder("ff", "10 s vor", android.R.drawable.ic_media_ff).build());
+            msess.setPlaybackState(pb.build());
+            if (!msess.isActive()) msess.setActive(true);
+        } catch (Throwable e) {
+            log("Mediensteuerung: " + e);
+            return;
+        }
+        Context c = getContext();
+        if (serviceOn) {
+            try {
+                Notification n = buildNotif(c);
+                ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(FoxMediaService.NID, n);
+            } catch (Throwable e) {
+                // egal
+            }
+        } else if (mPlaying) {
+            try {
+                ContextCompat.startForegroundService(c, new Intent(c, FoxMediaService.class));
+                serviceOn = true;
+            } catch (Throwable e) {
+                log("Hintergrund-Wiedergabe: " + e);
+            }
+        }
+    }
+
+    private void mediaStop() {
+        mediaTab = null;
+        mPlaying = false;
+        mArt = null;
+        mArtFor = "";
+        mPausedAt = 0;
+        if (msess != null) {
+            try {
+                msess.setActive(false);
+                msess.release();
+            } catch (Throwable e) {
+                // egal
+            }
+            msess = null;
+        }
+        Context c = getContext();
+        if (serviceOn) {
+            try {
+                c.stopService(new Intent(c, FoxMediaService.class));
+            } catch (Throwable e) {
+                // egal
+            }
+            serviceOn = false;
+        }
+        try {
+            ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(FoxMediaService.NID);
+        } catch (Throwable e) {
+            // egal
+        }
+    }
+
+    private void doMedia(String a) {
+        Tab t = mediaTab;
+        if ("stop".equals(a)) {
+            if (t != null && tabs.get(t.id) == t) t.wv.evaluateJavascript("window.__foxMedia&&__foxMedia('pause')", null);
+            mediaStop();
+            return;
+        }
+        if (t == null || tabs.get(t.id) != t) {
+            mediaStop();
+            return;
+        }
+        String js;
+        switch (a) {
+            case "play":
+                js = "'play',0";
+                break;
+            case "pause":
+                js = "'pause',0";
+                break;
+            case "toggle":
+                js = "'toggle',0";
+                break;
+            case "ff":
+                js = "'seek',10";
+                break;
+            case "rew":
+                js = "'seek',-10";
+                break;
+            case "next":
+                js = "'next',0";
+                break;
+            case "prev":
+                js = "'prev',0";
+                break;
+            default:
+                return;
+        }
+        t.wv.evaluateJavascript("window.__foxMedia&&__foxMedia(" + js + ")", null);
+    }
+
+    static void mediaCommand(final String a) {
+        final KiwiPlugin p = instance;
+        if (p == null) return;
+        p.main.post(() -> p.doMedia(a));
+    }
+
+    static void mediaServiceOn(boolean on) {
+        final KiwiPlugin p = instance;
+        if (p == null) return;
+        p.main.post(() -> p.serviceOn = on);
+    }
+
+    static Notification mediaNotification(Context c) {
+        KiwiPlugin p = instance;
+        if (p == null || p.mediaTab == null || p.msess == null) return null;
+        try {
+            return p.buildNotif(c);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private PendingIntent mediaPi(Context c, String a) {
+        Intent i = new Intent(c, FoxMediaService.class).setAction(a);
+        int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        return PendingIntent.getService(c, a.hashCode(), i, fl);
+    }
+
+    @SuppressWarnings("deprecation")
+    private Notification buildNotif(Context c) {
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (nm.getNotificationChannel(FoxMediaService.CH) == null) {
+                NotificationChannel ch = new NotificationChannel(FoxMediaService.CH, "Wiedergabe", NotificationManager.IMPORTANCE_LOW);
+                ch.setDescription("Musik und Videos, die im Hintergrund weiterlaufen");
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+            }
+            b = new Notification.Builder(c, FoxMediaService.CH);
+        } else {
+            b = new Notification.Builder(c);
+        }
+        int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        Intent open = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
+        if (open != null) b.setContentIntent(PendingIntent.getActivity(c, 7, open, fl));
+        b.setSmallIcon(mPlaying ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause)
+            .setContentTitle(mTitle)
+            .setContentText(mArtist)
+            .setOngoing(mPlaying)
+            .setShowWhen(false)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setDeleteIntent(mediaPi(c, "stop"));
+        if (mArt != null) b.setLargeIcon(mArt);
+        b.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_rew, "10 s zurück", mediaPi(c, "rew")).build());
+        b.addAction(new Notification.Action.Builder(mPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+            mPlaying ? "Pause" : "Abspielen", mediaPi(c, mPlaying ? "pause" : "play")).build());
+        b.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_ff, "10 s vor", mediaPi(c, "ff")).build());
+        b.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Beenden", mediaPi(c, "stop")).build());
+        b.setStyle(new Notification.MediaStyle().setMediaSession(msess.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+        return b.build();
+    }
+
+    private void mediaGoneFor(Tab t) {
+        t.media = false;
+        t.playing = false;
+        if (mediaTab == t) mediaStop();
+    }
+
+    // ---------------------------------------------------------------- Tracking-Parameter
+
+    private static final Set<String> TRACK = new HashSet<>(Arrays.asList(
+        "fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "twclid", "ttclid", "igshid", "igsh",
+        "mc_cid", "mc_eid", "_hsenc", "_hsmi", "__hssc", "__hstc", "__hsfp", "hsctatracking", "mkt_tok", "oly_anon_id",
+        "oly_enc_id", "vero_id", "vero_conv", "wickedid", "li_fat_id", "srsltid", "_ga", "_gl", "ref_src", "guce_referrer",
+        "guce_referrer_sig", "_branch_match_id", "_branch_referrer", "s_kwcid", "ef_id", "epik", "rb_clickid",
+        "pk_campaign", "pk_kwd", "pk_keyword", "pk_source", "pk_medium", "pk_content", "pk_cid"));
+
+    static String cleanUrl(String u) {
+        try {
+            int q = u.indexOf('?');
+            if (q < 0) return u;
+            int h = u.indexOf('#', q);
+            String base = u.substring(0, q);
+            String query = h < 0 ? u.substring(q + 1) : u.substring(q + 1, h);
+            String frag = h < 0 ? "" : u.substring(h);
+            String host = pwHost(u);
+            boolean si = host.endsWith("youtube.com") || host.equals("youtu.be") || host.endsWith("spotify.com");
+            StringBuilder sb = new StringBuilder();
+            boolean changed = false;
+            for (String part : query.split("&", -1)) {
+                int e = part.indexOf('=');
+                String k = (e < 0 ? part : part.substring(0, e)).toLowerCase(Locale.ROOT);
+                if (TRACK.contains(k) || k.startsWith("utm_") || k.startsWith("hsa_") || k.startsWith("mtm_") || (si && k.equals("si"))) {
+                    changed = true;
+                    continue;
+                }
+                if (part.isEmpty()) continue;
+                if (sb.length() > 0) sb.append('&');
+                sb.append(part);
+            }
+            if (!changed) return u;
+            return base + (sb.length() > 0 ? "?" + sb : "") + frag;
+        } catch (Throwable e) {
+            return u;
+        }
+    }
+
+    private Map<String, String> extraHeaders() {
+        Map<String, String> m = new HashMap<>();
+        if (gpc) {
+            m.put("Sec-GPC", "1");
+            m.put("DNT", "1");
+        }
+        return m;
     }
 
     private boolean pipSupported() {
@@ -867,7 +1335,7 @@ public class KiwiPlugin extends Plugin {
         o.put("loading", t.progress < 100);
         o.put("back", t.wv.canGoBack());
         o.put("fwd", t.wv.canGoForward());
-        o.put("playing", t.playing);
+        o.put("playing", t.playing || t.media);
         notifyListeners("tab", o);
     }
 
@@ -1027,11 +1495,48 @@ public class KiwiPlugin extends Plugin {
         } catch (Throwable e) {
             // kaputtes Skript: weglassen
         }
-        // Bild-im-Bild: melden, ob ein Video laeuft
-        sb.append("try{function ms(p){try{if(typeof FoxMedia!=='undefined')FoxMedia.state(p)}catch(x){}}");
-        sb.append("document.addEventListener('play',function(e){if(e.target&&e.target.tagName==='VIDEO')ms(true)},true);");
-        sb.append("document.addEventListener('pause',function(e){if(e.target&&e.target.tagName==='VIDEO')ms(false)},true);");
-        sb.append("document.addEventListener('ended',function(e){if(e.target&&e.target.tagName==='VIDEO')ms(false)},true);}catch(e){}");
+        // Medien: melden, ob Video/Musik laeuft (Bild-im-Bild, Hintergrund-Wiedergabe), Steuerung fuer Leiste und Benachrichtigung
+        sb.append("try{var MS=new Set(),MH={},sV=false,sM=false;");
+        sb.append("try{var msn=navigator.mediaSession;if(msn&&msn.setActionHandler){var SAH=msn.setActionHandler.bind(msn);msn.setActionHandler=function(n,f){try{MH[n]=f}catch(e){}return SAH(n,f)}}}catch(e){}");
+        sb.append("function mlist(){var a=[].slice.call(document.querySelectorAll('video,audio'));MS.forEach(function(m){if(a.indexOf(m)<0)a.push(m)});return a}");
+        sb.append("function snd(m){return !m.paused&&!m.ended&&!m.muted&&m.volume>0}");
+        sb.append("function mpick(){var a=mlist();for(var i=0;i<a.length;i++)if(snd(a[i]))return a[i];for(i=0;i<a.length;i++)if(!a[i].paused&&!a[i].ended)return a[i];");
+        sb.append("if(window.__foxLast&&a.indexOf(window.__foxLast)>=0)return window.__foxLast;");
+        sb.append("var b=null,bs=-1;a.forEach(function(m){var r=m.getBoundingClientRect?m.getBoundingClientRect():{width:0,height:0};var s=r.width*r.height+(m.currentSrc?1:0);if((m.currentSrc||m.src)&&s>bs){bs=s;b=m}});return b}");
+        sb.append("function mrep(e){try{if(e&&e.type==='playing'&&window.__foxRate&&e.target&&e.target.playbackRate!==window.__foxRate)e.target.playbackRate=window.__foxRate;");
+        sb.append("if(typeof FoxMedia==='undefined')return;var a=mlist(),p=null,v=false;a.forEach(function(m){if(snd(m)){if(!p)p=m;if(m.tagName==='VIDEO')v=true}});");
+        sb.append("if(p)window.__foxLast=p;var q=p||window.__foxLast;if(v||sV){FoxMedia.state(v);sV=v}");
+        sb.append("if(p||sM){var md=null;try{md=navigator.mediaSession&&navigator.mediaSession.metadata}catch(x){}var art='';try{if(md&&md.artwork&&md.artwork.length)art=String(md.artwork[md.artwork.length-1].src||'')}catch(x){}");
+        sb.append("FoxMedia.media(!!p,md?String(md.title||''):'',md?String(md.artist||''):'',art,q?+q.currentTime||0:0,q?+q.duration||0:0,q?+q.playbackRate||1:1,!!MH.nexttrack,!!MH.previoustrack);sM=!!p}}catch(x){}}");
+        sb.append("var MEV=['play','playing','pause','ended','ratechange','seeked','volumechange','emptied','durationchange'];");
+        sb.append("MEV.forEach(function(n){document.addEventListener(n,mrep,true)});");
+        sb.append("var HP=HTMLMediaElement.prototype,PL=HP.play;HP.play=function(){try{if(!this.isConnected&&!MS.has(this)){if(MS.size>20)MS.delete(MS.values().next().value);MS.add(this);var me=this;MEV.forEach(function(n){me.addEventListener(n,mrep)})}}catch(e){}return PL.apply(this,arguments)};");
+        sb.append("window.__foxMedia=function(c,v){try{if(c==='next'||c==='prev'){var hn=MH[c==='next'?'nexttrack':'previoustrack'];if(hn){hn({action:c==='next'?'nexttrack':'previoustrack'});return 'ok'}}");
+        sb.append("var m=mpick();if(!m)return JSON.stringify({has:false});");
+        sb.append("if(c==='play'){if(MH.play&&m.paused)MH.play({action:'play'});else{var pp=m.play();if(pp&&pp.catch)pp.catch(function(){})}}");
+        sb.append("else if(c==='pause'){mlist().forEach(function(x){try{x.pause()}catch(e){}})}");
+        sb.append("else if(c==='toggle'){if(m.paused){var tp=m.play();if(tp&&tp.catch)tp.catch(function(){})}else m.pause()}");
+        sb.append("else if(c==='seek'||c==='next'||c==='prev'){var d=c==='seek'?v:(c==='next'?30:-30);m.currentTime=Math.max(0,Math.min(isFinite(m.duration)?m.duration-0.3:1e9,m.currentTime+d))}");
+        sb.append("else if(c==='seekto'){m.currentTime=v}");
+        sb.append("else if(c==='rate'){window.__foxRate=v;mlist().forEach(function(x){try{x.playbackRate=v}catch(e){}})}");
+        sb.append("return JSON.stringify({has:true,playing:!m.paused&&!m.ended,rate:m.playbackRate,t:m.currentTime||0,d:isFinite(m.duration)?m.duration:0,video:m.tagName==='VIDEO',muted:m.muted})}catch(e){return JSON.stringify({err:String(e)})}}}catch(e){}");
+        // Hintergrund-Wiedergabe: Seite gilt immer als sichtbar, damit sie beim Verlassen der App nicht anhaelt
+        if (bgPlay) {
+            sb.append("try{['hidden','webkitHidden'].forEach(function(k){Object.defineProperty(document,k,{get:function(){return false},configurable:true})});");
+            sb.append("['visibilityState','webkitVisibilityState'].forEach(function(k){Object.defineProperty(document,k,{get:function(){return 'visible'},configurable:true})});");
+            sb.append("['visibilitychange','webkitvisibilitychange'].forEach(function(n){window.addEventListener(n,function(e){e.stopImmediatePropagation()},true)})}catch(e){}");
+        }
+        // Datenschutz-Signal (Global Privacy Control / Do Not Track)
+        if (gpc) {
+            sb.append("try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:function(){return true},configurable:true,enumerable:true})}catch(e){}");
+            sb.append("try{Object.defineProperty(Navigator.prototype,'doNotTrack',{get:function(){return '1'},configurable:true,enumerable:true})}catch(e){}");
+        }
+        // Zoom auch dort erlauben, wo die Seite ihn sperrt
+        if (forceZoom) {
+            sb.append("try{if(window.top===window){var fz=function(){try{[].forEach.call(document.querySelectorAll('meta[name=viewport]'),function(m){var c=m.getAttribute('content')||'';");
+            sb.append("var n=c.replace(/user-scalable\\s*=\\s*(no|0)/ig,'user-scalable=yes').replace(/maximum-scale\\s*=\\s*[\\d.]+/ig,'maximum-scale=10');if(n!==c)m.setAttribute('content',n)})}catch(e){}};");
+            sb.append("fz();document.addEventListener('DOMContentLoaded',fz);setTimeout(fz,1500);setTimeout(fz,5000)}}catch(e){}");
+        }
         sb.append("})();");
         return sb.toString();
     }
@@ -1534,7 +2039,14 @@ public class KiwiPlugin extends Plugin {
         t.id = nextId++;
         t.incognito = incognito;
         t.desktop = desktop;
-        final WebView wv = new WebView(getContext());
+        final WebView wv = new WebView(getContext()) {
+            @Override
+            protected void onWindowVisibilityChanged(int visibility) {
+                // Hintergrund-Wiedergabe: Seite merkt nicht, dass die App verlassen wurde
+                if (visibility != View.VISIBLE && bgPlay && t.media) super.onWindowVisibilityChanged(View.VISIBLE);
+                else super.onWindowVisibilityChanged(visibility);
+            }
+        };
         t.wv = wv;
         if (incognito) {
             try {
@@ -1582,6 +2094,18 @@ public class KiwiPlugin extends Plugin {
                     v.loadUrl("http://" + rest);
                     return true;
                 }
+                if (clean && r.isForMainFrame() && (sc.equals("http") || sc.equals("https")) && u.indexOf('?') > 0) {
+                    String cu = cleanUrl(u);
+                    if (!cu.equals(u)) {
+                        long now = System.currentTimeMillis();
+                        if (!(cu.equals(t.lastClean) && now - t.lastCleanAt < 6000)) {
+                            t.lastClean = cu;
+                            t.lastCleanAt = now;
+                            v.loadUrl(cu, extraHeaders());
+                            return true;
+                        }
+                    }
+                }
                 if (sc.equals("http") || sc.equals("https") || sc.equals("about") || sc.equals("blob") || sc.equals("data")) return false;
                 if (r.isForMainFrame() || r.hasGesture()) externalIntent(u);
                 return true;
@@ -1617,7 +2141,7 @@ public class KiwiPlugin extends Plugin {
                     if (h != null && !httpOk.contains(h) && !isLocalHost(h)) {
                         v.stopLoading();
                         t.upgrade = h;
-                        v.loadUrl("https://" + url.substring(7));
+                        v.loadUrl("https://" + url.substring(7), extraHeaders());
                         return;
                     }
                 }
@@ -1641,7 +2165,8 @@ public class KiwiPlugin extends Plugin {
                     ws.setBlockNetworkImage(!siteFlag(url, "img", true));
                     if (ws.getAllowFileAccess()) ws.setAllowFileAccess(false);
                 }
-                v.getSettings().setTextZoom(so.optInt("zoom", 100));
+                v.getSettings().setTextZoom(so.optInt("zoom", textZoom));
+                if (t.media || t.playing) mediaGoneFor(t);
                 t.error = false;
                 t.url = url;
                 t.progress = 5;
@@ -1709,6 +2234,7 @@ public class KiwiPlugin extends Plugin {
             public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
                 boolean crash = Build.VERSION.SDK_INT >= 26 && d != null && d.didCrash();
                 log("Seiten-Prozess " + (crash ? "abgestürzt" : "vom System beendet (Speicher)") + ": " + (t.incognito ? "[Inkognito]" : t.url));
+                mediaGoneFor(t);
                 if (tabs.get(t.id) == t) tabs.remove(t.id);
                 try {
                     box().removeView(t.holder);
@@ -1818,6 +2344,29 @@ public class KiwiPlugin extends Plugin {
                     View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                         | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
                 applyVisibility();
+                if (landscape) {
+                    t.wv.evaluateJavascript(ORIENT_JS, r -> {
+                        if (customView == null) return;
+                        String s = r == null ? "" : r.replace("\"", "");
+                        int x = s.indexOf('x');
+                        boolean land = s.equals("frame");
+                        if (x > 0) {
+                            try {
+                                land = Integer.parseInt(s.substring(0, x)) > Integer.parseInt(s.substring(x + 1));
+                            } catch (Throwable e) {
+                                land = false;
+                            }
+                        }
+                        if (land) {
+                            try {
+                                getActivity().setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                                orientSet = true;
+                            } catch (Throwable e) {
+                                // egal
+                            }
+                        }
+                    });
+                }
                 JSObject o = new JSObject();
                 o.put("on", true);
                 notifyListeners("fullscreen", o);
@@ -2036,6 +2585,14 @@ public class KiwiPlugin extends Plugin {
         if (customCb != null) customCb.onCustomViewHidden();
         customCb = null;
         getActivity().getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        if (orientSet) {
+            orientSet = false;
+            try {
+                getActivity().setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            } catch (Throwable e) {
+                // egal
+            }
+        }
         applyVisibility();
         JSObject o = new JSObject();
         o.put("on", false);
@@ -2091,7 +2648,7 @@ public class KiwiPlugin extends Plugin {
                 boolean restored = !inc && restore != null && !restore.isEmpty() && restoreFrom(t, restore);
                 if (!restored && url != null && !url.isEmpty()) {
                     t.url = url;
-                    t.wv.loadUrl(url);
+                    t.wv.loadUrl(url, extraHeaders());
                 } else if (restored) {
                     t.url = url == null ? "" : url;
                 }
@@ -2155,7 +2712,7 @@ public class KiwiPlugin extends Plugin {
                     t.wv.getSettings().setAllowFileAccess(true);
                 }
                 t.url = url;
-                t.wv.loadUrl(url);
+                t.wv.loadUrl(url, extraHeaders());
             }
             call.resolve();
         });
@@ -2197,6 +2754,7 @@ public class KiwiPlugin extends Plugin {
         ui(() -> {
             Tab t = tabs.remove(id);
             if (t != null) {
+                if (mediaTab == t) mediaStop();
                 try {
                     box().removeView(t.holder);
                     t.wv.stopLoading();
@@ -2248,9 +2806,23 @@ public class KiwiPlugin extends Plugin {
         autoPip = !Boolean.FALSE.equals(call.getBoolean("autoPip", true));
         httpsOnly = Boolean.TRUE.equals(call.getBoolean("httpsOnly", false));
         useFilters = Boolean.TRUE.equals(call.getBoolean("filters", false));
+        final boolean bg = !Boolean.FALSE.equals(call.getBoolean("bgPlay", true));
+        final boolean gp = !Boolean.FALSE.equals(call.getBoolean("gpc", true));
+        final boolean fz = Boolean.TRUE.equals(call.getBoolean("forceZoom", false));
+        final int tz = Math.max(50, Math.min(250, call.getInt("textZoom", 100)));
+        clean = !Boolean.FALSE.equals(call.getBoolean("clean", true));
+        landscape = !Boolean.FALSE.equals(call.getBoolean("landscape", true));
         main.post(this::updateAutoPip);
         ui(() -> {
-            boolean scr = ab != adblock || cs != cosmetic || ck != cookies;
+            boolean scr = ab != adblock || cs != cosmetic || ck != cookies || bg != bgPlay || gp != gpc || fz != forceZoom;
+            bgPlay = bg;
+            gpc = gp;
+            forceZoom = fz;
+            if (!bgPlay && mediaTab != null) mediaStop();
+            if (tz != textZoom) {
+                textZoom = tz;
+                for (Tab t : tabs.values()) t.wv.getSettings().setTextZoom(siteOf(t.url).optInt("zoom", textZoom));
+            }
             adblock = ab;
             cosmetic = cs;
             cookies = ck;
@@ -2409,7 +2981,10 @@ public class KiwiPlugin extends Plugin {
             sites = new JSONObject();
         }
         ui(() -> {
-            for (Tab t : tabs.values()) installStartScript(t);
+            for (Tab t : tabs.values()) {
+                installStartScript(t);
+                t.wv.getSettings().setTextZoom(siteOf(t.url).optInt("zoom", textZoom));
+            }
             call.resolve();
         });
     }
@@ -2918,7 +3493,33 @@ public class KiwiPlugin extends Plugin {
     // ---------------------------------------------------------------- Dateien speichern (Download, Bilder)
 
     private String saveBytes(boolean picture, String name, String mime, byte[] data) throws Exception {
+        return saveBytes(picture, name, mime, data, false);
+    }
+
+    private String saveBytes(boolean picture, String name, String mime, byte[] data, boolean replace) throws Exception {
         String n = safeName(name);
+        if (Build.VERSION.SDK_INT >= 29 && replace && !picture) {
+            ContentResolver cr = getContext().getContentResolver();
+            Cursor cu = null;
+            try {
+                cu = cr.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, new String[]{MediaStore.MediaColumns._ID},
+                    MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                    new String[]{n, Environment.DIRECTORY_DOWNLOADS + "/"}, null);
+                if (cu != null && cu.moveToFirst()) {
+                    Uri u = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, String.valueOf(cu.getLong(0)));
+                    OutputStream o = cr.openOutputStream(u, "wt");
+                    if (o != null) {
+                        o.write(data);
+                        o.close();
+                        return u.toString();
+                    }
+                }
+            } catch (Throwable e) {
+                // dann neu anlegen
+            } finally {
+                if (cu != null) cu.close();
+            }
+        }
         if (Build.VERSION.SDK_INT >= 29) {
             ContentResolver cr = getContext().getContentResolver();
             ContentValues cv = new ContentValues();
@@ -2938,7 +3539,7 @@ public class KiwiPlugin extends Plugin {
         File f;
         try {
             dir.mkdirs();
-            f = unique(dir, n);
+            f = replace ? new File(dir, n) : unique(dir, n);
             FileOutputStream fo = new FileOutputStream(f);
             fo.write(data);
             fo.close();
@@ -2958,9 +3559,10 @@ public class KiwiPlugin extends Plugin {
         final String name = call.getString("name", "fox.txt");
         final String mime = call.getString("mime", "text/plain");
         final String text = call.getString("text", "");
+        final boolean replace = Boolean.TRUE.equals(call.getBoolean("replace", false));
         new Thread(() -> {
             try {
-                String u = saveBytes(false, name, mime, text.getBytes(StandardCharsets.UTF_8));
+                String u = saveBytes(false, name, mime, text.getBytes(StandardCharsets.UTF_8), replace);
                 JSObject o = new JSObject();
                 o.put("uri", u);
                 o.put("name", safeName(name));
@@ -3225,11 +3827,13 @@ public class KiwiPlugin extends Plugin {
     @PluginMethod
     public void clearData(final PluginCall call) {
         final boolean cookies = Boolean.TRUE.equals(call.getBoolean("cookies", true));
+        final boolean cache = !Boolean.FALSE.equals(call.getBoolean("cache", true));
         ui(() -> {
             try {
-                for (Tab t : tabs.values()) {
-                    t.wv.clearCache(true);
-                    t.wv.clearFormData();
+                if (cache) {
+                    WebView any = tabs.isEmpty() ? getBridge().getWebView() : tabs.values().iterator().next().wv;
+                    any.clearCache(true);
+                    for (Tab t : tabs.values()) t.wv.clearFormData();
                 }
                 if (cookies) {
                     CookieManager.getInstance().removeAllCookies(null);
@@ -3265,6 +3869,241 @@ public class KiwiPlugin extends Plugin {
         } catch (Throwable e) {
             call.reject("Einstellung nicht gefunden");
         }
+    }
+
+    @PluginMethod
+    public void quit(final PluginCall call) {
+        ui(() -> {
+            mediaStop();
+            call.resolve();
+            try {
+                CookieManager.getInstance().flush();
+            } catch (Throwable e) {
+                // egal
+            }
+            main.postDelayed(() -> {
+                try {
+                    getActivity().finishAndRemoveTask();
+                } catch (Throwable e) {
+                    getActivity().finish();
+                }
+            }, 150);
+        });
+    }
+
+    // ---------------------------------------------------------------- Cookies und Daten einer Seite
+
+    private CookieManager cookiesFor(Tab t) {
+        try {
+            if (t != null && t.isolated && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                return ProfileStore.getInstance().getOrCreateProfile(INC_PROFILE).getCookieManager();
+            }
+        } catch (Throwable e) {
+            // Standard
+        }
+        return CookieManager.getInstance();
+    }
+
+    private static List<String> cookieNames(String raw) {
+        List<String> l = new ArrayList<>();
+        if (raw == null) return l;
+        for (String p : raw.split(";")) {
+            String x = p.trim();
+            int e = x.indexOf('=');
+            String n = e < 0 ? x : x.substring(0, e).trim();
+            if (!n.isEmpty() && !l.contains(n)) l.add(n);
+        }
+        return l;
+    }
+
+    @PluginMethod
+    public void siteData(final PluginCall call) {
+        final int id = call.getInt("id", -1);
+        ui(() -> {
+            Tab t = tabs.get(id);
+            JSObject o = new JSObject();
+            try {
+                String u = t == null ? call.getString("url", "") : t.url;
+                Uri uri = Uri.parse(u);
+                String h = uri.getHost();
+                if (h == null) {
+                    o.put("list", new JSONArray());
+                    call.resolve(o);
+                    return;
+                }
+                CookieManager cm = cookiesFor(t);
+                List<String> l = cookieNames(cm.getCookie("https://" + h + "/"));
+                for (String n : cookieNames(cm.getCookie("http://" + h + "/"))) if (!l.contains(n)) l.add(n);
+                o.put("list", new JSONArray(l));
+                o.put("host", h);
+                call.resolve(o);
+            } catch (Throwable e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void siteClear(final PluginCall call) {
+        final int id = call.getInt("id", -1);
+        ui(() -> {
+            Tab t = tabs.get(id);
+            if (t == null) {
+                call.reject("Kein Tab");
+                return;
+            }
+            try {
+                String h = Uri.parse(t.url).getHost();
+                if (h == null) {
+                    call.reject("Keine Seite");
+                    return;
+                }
+                String base = baseDomain(h);
+                CookieManager cm = cookiesFor(t);
+                List<String> names = cookieNames(cm.getCookie("https://" + h + "/"));
+                for (String n : cookieNames(cm.getCookie("http://" + h + "/"))) if (!names.contains(n)) names.add(n);
+                String path = Uri.parse(t.url).getPath();
+                List<String> paths = new ArrayList<>();
+                paths.add("/");
+                if (path != null && path.length() > 1) {
+                    String[] seg = path.split("/");
+                    String acc = "";
+                    for (int i = 1; i < seg.length && i < 4; i++) {
+                        acc += "/" + seg[i];
+                        paths.add(acc);
+                    }
+                }
+                String[] hosts = h.equals(base) ? new String[]{h} : new String[]{h, base};
+                for (String n : names) {
+                    for (String hh : hosts) {
+                        for (String pp : paths) {
+                            String exp = n + "=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=" + pp;
+                            cm.setCookie("https://" + hh + "/", exp + "; Secure");
+                            cm.setCookie("https://" + hh + "/", exp + "; Secure; Domain=" + hh);
+                            cm.setCookie("http://" + hh + "/", exp);
+                            cm.setCookie("http://" + hh + "/", exp + "; Domain=" + hh);
+                        }
+                    }
+                }
+                cm.flush();
+                if (!t.isolated) {
+                    WebStorage ws = WebStorage.getInstance();
+                    for (String hh : hosts) {
+                        ws.deleteOrigin("https://" + hh);
+                        ws.deleteOrigin("http://" + hh);
+                    }
+                    if (!h.startsWith("www.")) ws.deleteOrigin("https://www." + base);
+                }
+                t.wv.evaluateJavascript("(function(){try{localStorage.clear()}catch(e){}try{sessionStorage.clear()}catch(e){}"
+                    + "try{indexedDB.databases().then(function(l){l.forEach(function(d){try{indexedDB.deleteDatabase(d.name)}catch(e){}})})}catch(e){}"
+                    + "try{caches.keys().then(function(k){k.forEach(function(x){caches.delete(x)})})}catch(e){}"
+                    + "try{navigator.serviceWorker.getRegistrations().then(function(r){r.forEach(function(x){x.unregister()})})}catch(e){}})()", null);
+                final List<String> before = names;
+                main.postDelayed(() -> {
+                    JSObject o = new JSObject();
+                    List<String> left = cookieNames(cm.getCookie("https://" + h + "/"));
+                    o.put("removed", Math.max(0, before.size() - left.size()));
+                    o.put("left", left.size());
+                    call.resolve(o);
+                    if (tabs.get(t.id) == t) t.wv.reload();
+                }, 500);
+            } catch (Throwable e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- Passwort-Check (Datenlecks)
+
+    private static String sha1(String s) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-1");
+        byte[] d = md.digest(s.getBytes(StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        for (byte b : d) sb.append(String.format(Locale.ROOT, "%02X", b));
+        return sb.toString();
+    }
+
+    private static final Set<String> WEAK = new HashSet<>(Arrays.asList(
+        "123456", "12345678", "123456789", "1234567890", "password", "passwort", "qwertz", "qwerty", "hallo", "hallo123",
+        "111111", "000000", "abc123", "123123", "geheim", "schatz", "iloveyou", "admin", "letmein", "passwort1", "password1"));
+
+    @PluginMethod
+    public void pwCheck(final PluginCall call) {
+        final JSONArray list;
+        synchronized (this) {
+            JSONArray a = pw().optJSONArray("list");
+            try {
+                list = new JSONArray(a == null ? "[]" : a.toString());
+            } catch (Throwable e) {
+                call.reject("Speicher nicht lesbar");
+                return;
+            }
+        }
+        net.execute(() -> {
+            try {
+                Map<String, Integer> uses = new HashMap<>();
+                for (int i = 0; i < list.length(); i++) {
+                    String pw = list.getJSONObject(i).optString("pass");
+                    uses.put(pw, uses.containsKey(pw) ? uses.get(pw) + 1 : 1);
+                }
+                Map<String, Map<String, Integer>> ranges = new HashMap<>();
+                boolean netOk = true;
+                JSONArray out = new JSONArray();
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject e = list.getJSONObject(i);
+                    String pw = e.optString("pass");
+                    if (pw.isEmpty()) continue;
+                    String h = sha1(pw), pre = h.substring(0, 5), suf = h.substring(5);
+                    if (!ranges.containsKey(pre) && netOk) {
+                        Map<String, Integer> m = new HashMap<>();
+                        try {
+                            HttpURLConnection c = (HttpURLConnection) new URL("https://api.pwnedpasswords.com/range/" + pre).openConnection();
+                            c.setConnectTimeout(8000);
+                            c.setReadTimeout(10000);
+                            c.setRequestProperty("Add-Padding", "true");
+                            c.setRequestProperty("User-Agent", "FoxBrowser-Passwort-Check");
+                            BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+                            String line;
+                            while ((line = br.readLine()) != null) {
+                                int k = line.indexOf(':');
+                                if (k <= 0) continue;
+                                int cnt;
+                                try {
+                                    cnt = Integer.parseInt(line.substring(k + 1).trim());
+                                } catch (Throwable x) {
+                                    cnt = 0;
+                                }
+                                if (cnt > 0) m.put(line.substring(0, k).trim(), cnt);
+                            }
+                            br.close();
+                        } catch (Throwable x) {
+                            netOk = false;
+                        }
+                        ranges.put(pre, m);
+                    }
+                    Map<String, Integer> m = ranges.get(pre);
+                    int leaks = m != null && m.containsKey(suf) ? m.get(suf) : 0;
+                    boolean weak = pw.length() < 8 || pw.matches("\\d+") || WEAK.contains(pw.toLowerCase(Locale.ROOT));
+                    int reused = uses.containsKey(pw) ? uses.get(pw) : 1;
+                    JSONObject r = new JSONObject();
+                    r.put("host", e.optString("host"));
+                    r.put("user", e.optString("user"));
+                    r.put("leaks", leaks);
+                    r.put("weak", weak);
+                    r.put("reused", reused);
+                    out.put(r);
+                }
+                if (!netOk && out.length() > 0) {
+                    call.reject("net");
+                    return;
+                }
+                JSObject o = new JSObject();
+                o.put("list", out);
+                call.resolve(o);
+            } catch (Throwable e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
     }
 
     @PluginMethod

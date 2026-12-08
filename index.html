@@ -200,6 +200,16 @@ button.srow:active{background:var(--surface2)}
 @keyframes spPop{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}
 @keyframes spUp{from{transform:translateY(10px);opacity:0}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+#tab_q{width:100%;border:0;border-radius:12px;background:var(--surface);padding:11px 14px;font-size:16px;outline:none;margin-bottom:10px;color:var(--fg)}
+.tlist{display:flex;flex-direction:column;gap:8px}
+.listrow.cur{box-shadow:inset 0 0 0 2px var(--accent)}
+#mtime{flex:1;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
+#mediabar .chip{padding:6px 12px}
+#rl.auto{color:var(--accent)}
+.src{position:relative;max-height:56vh;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:11.5px;line-height:1.45;margin:0}
+.src mark{background:#ffe08a;color:#000;border-radius:2px}.src mark.cur{background:var(--accent);color:#fff}
+.srcbar{display:flex;align-items:center;gap:6px}.srcbar input{flex:1}
+.sheet .lbl{margin:12px 2px 0}
 input[type=file]{font:inherit;font-size:13px;color:var(--muted);width:100%;margin-top:8px;background:none;border:0;padding:0;min-height:0}
 input[type=file]::file-selector-button{border:0;border-radius:12px;padding:9px 14px;margin-right:10px;background:var(--surface2);color:var(--fg);font:inherit;font-weight:600;font-size:14px}
 </style>
@@ -252,6 +262,16 @@ input[type=file]::file-selector-button{border:0;border-radius:12px;padding:9px 1
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
     <symbol id="i-bug" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 7V4M7 12H3M21 12h-4M7 17l-3 2M17 17l3 2M8 8 5 5M16 8l3-3"/></symbol>
     <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-rew" viewBox="0 0 24 24"><path d="M11 6.5 4.5 12l6.5 5.5zM19.5 6.5 13 12l6.5 5.5z"/></symbol>
+    <symbol id="i-ff" viewBox="0 0 24 24"><path d="M13 6.5l6.5 5.5-6.5 5.5zM4.5 6.5 11 12l-6.5 5.5z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8M6.4 6.4a8 8 0 1 0 11.2 0"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v6c0 4.7 3.2 7.8 7.5 9 4.3-1.2 7.5-4.3 7.5-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
   </defs>
 </svg>
 
@@ -271,6 +291,14 @@ input[type=file]::file-selector-button{border:0;border-radius:12px;padding:9px 1
   <button class="ib" data-act="findprev" aria-label="Vorheriger Treffer"><svg class="i" style="transform:rotate(90deg)"><use href="#i-back"/></svg></button>
   <button class="ib" data-act="findnext" aria-label="Nächster Treffer"><svg class="i" style="transform:rotate(-90deg)"><use href="#i-back"/></svg></button>
   <button class="ib" data-act="findclose" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button>
+</div>
+<div class="findbar" id="mediabar" hidden>
+  <button class="ib" data-act="mrew" aria-label="10 Sekunden zurück"><svg class="i"><use href="#i-rew"/></svg></button>
+  <button class="ib" data-act="mplay" id="mplay" aria-label="Abspielen oder Pause"><svg class="i"><use href="#i-play"/></svg></button>
+  <button class="ib" data-act="mff" aria-label="10 Sekunden vor"><svg class="i"><use href="#i-ff"/></svg></button>
+  <small id="mtime"></small>
+  <button class="chip" data-act="mrate" id="mrate" aria-label="Geschwindigkeit ändern">1×</button>
+  <button class="ib" data-act="mclose" aria-label="Video-Steuerung schließen"><svg class="i"><use href="#i-x"/></svg></button>
 </div>
 
 <div id="stage">
@@ -317,7 +345,7 @@ var K=plug('Kiwi'), UP=plug('Updater');
 
 /* ================= Daten ================= */
 var ENG={ddg:['DuckDuckGo','https://duckduckgo.com/?q='],google:['Google','https://www.google.com/search?q='],startpage:['Startpage','https://www.startpage.com/do/search?q='],brave:['Brave Search','https://search.brave.com/search?q='],ecosia:['Ecosia','https://www.ecosia.org/search?q='],bing:['Bing','https://www.bing.com/search?q=']};
-var set=Object.assign({engine:'ddg',adblock:true,dark:false,desktop:false,autoUpd:true,theme:'auto',barBottom:false,autohide:false,cookies:true,pull:true,pwOffer:true,autoPip:true,suggest:true,sleep:true,filters:true},load('fk-set',{}));
+var set=Object.assign({engine:'ddg',adblock:true,dark:false,desktop:false,autoUpd:true,theme:'auto',barBottom:false,autohide:false,cookies:true,pull:true,pwOffer:true,autoPip:true,suggest:true,sleep:true,filters:true,bgPlay:true,landscape:true,clean:true,gpc:true,forceZoom:false,textZoom:100,trOffer:true,autoBk:true,tabList:false,exitClear:{}},load('fk-set',{}));
 (set.customEng||[]).forEach(function(c){ENG[c.k]=[c.name,c.url];});
 if(!ENG[set.engine])set.engine='ddg';
 function searchUrl(q){var e=ENG[set.engine]||ENG.ddg;return e[1].indexOf('%s')>=0?e[1].replace(/%s/g,encodeURIComponent(q)):e[1]+encodeURIComponent(q);}
@@ -339,7 +367,8 @@ var tabsOpen=false, editing=false, sheetOpen=false, findOpen=false, shown=true, 
 var sites=load('fk-sites',{}), dls=load('fk-dls',[]);
 function isBlank(t){return !t.nid&&!t.url;}
 function mkTab(o){var t=Object.assign({id:uid++,nid:0,url:'',title:'',incognito:false,desktop:!!set.desktop,loading:false,progress:100,back:false,fwd:false,from:0,thumb:'',used:Date.now(),playing:false,group:(T&&T.group&&!(o&&o.incognito))?T.group:''},o||{});tabs.push(t);return t;}
-function saveTabs(){save('fk-tabs',{cur:T?T.id:0,list:tabs.filter(function(t){return !t.incognito;}).map(function(t){return {id:t.id,url:t.url,title:t.title,desktop:t.desktop,group:t.group||''};})});}
+var quitting=false;
+function saveTabs(){if(quitting)return;save('fk-tabs',{cur:T?T.id:0,list:tabs.filter(function(t){return !t.incognito;}).map(function(t){return {id:t.id,url:t.url,title:t.title,desktop:t.desktop,group:t.group||''};})});}
 async function ensureNative(t){
   if(t.nid||!K)return;
   var r=await K.newTab({incognito:t.incognito,desktop:t.desktop,url:t.url,restore:t.incognito?'':String(t.id)});
@@ -350,6 +379,7 @@ async function selectTab(t){
   if(!t)return;
   if(T!==t&&pwState&&pwState.kind==='fill')pwBar(null);
   if(readerOpen&&speaking&&K)K.speakStop();
+  if(T!==t)closeMedia();
   T=t;t.used=Date.now();tabsOpen=false;readerOpen=false;closeSheetNoSync();
   if(t.url&&!t.nid){await ensureNative(t);}
   if(K&&t.nid)await K.select({id:t.nid});
@@ -396,7 +426,7 @@ async function closeTab(t){
   }else{saveTabs();if(tabsOpen)renderTabs();renderTop();}
 }
 async function nav(text,newTab){
-  var url=toUrl(text);if(!url)return;
+  var url=toUrl(text);if(!url)return;url=cleanU(url);
   if(!K){toast('Der Browser läuft nur in der App.');return;}
   editing=false;$('#url').blur();
   if(newTab||!T){await openTab(url);return;}
@@ -427,7 +457,7 @@ async function sleepTab(t){
 }
 function sleepCheck(force){
   if(!K||(!set.sleep&&!force))return;var now=Date.now();
-  tabs.filter(function(t){return t.nid&&t!==T&&!t.incognito&&!t.playing;}).sort(function(a,b){return (b.used||0)-(a.used||0);})
+  tabs.filter(function(t){return t.nid&&t!==T&&!t.incognito&&!t.playing&&!t.autoRl;}).sort(function(a,b){return (b.used||0)-(a.used||0);})
     .forEach(function(t,k){if(force||k>=5||now-(t.used||0)>10*60000)sleepTab(t);});
 }
 setInterval(function(){sleepCheck(false);},60000);
@@ -487,6 +517,7 @@ function renderTop(){
   $('#rl').hidden=!t||isBlank(t);
   $('#flb').hidden=!t||isBlank(t)||!FL_HOSTS.test(hostOf(t.url));
   $('#rl').dataset.act=t&&t.loading?'stop':'reload';
+  $('#rl').classList.toggle('auto',!!(t&&t.autoRl));
   $('#mic').hidden=!editing||!K;
   if(editing){$('#rl').hidden=true;$('#flb').hidden=true;}
   var p=$('#prog');p.classList.toggle('off',!t||!t.loading);p.firstElementChild.style.width=(t&&t.loading?Math.max(6,t.progress):0)+'%';
@@ -509,24 +540,37 @@ function renderNewTab(){
    '<div class="dial">'+items.map(function(it){return '<button data-act="open" data-u="'+esc(it[1])+'"><div class="fv">'+favFor(it[1])+'</div><span>'+esc(it[0])+'</span></button>';}).join('')+'</div>'+
    (T.incognito?'':'<button class="nt-edit" data-act="dialedit">'+ic('edit')+' Startseite anpassen</button>');
 }
-function renderTabs(){
+var tabQ='';
+function tabMatch(t){var q=tabQ.trim().toLowerCase();return !q||(t.title||'').toLowerCase().indexOf(q)>=0||(t.url||'').toLowerCase().indexOf(q)>=0;}
+function tabName(t){return (t!==T&&!t.nid&&t.url&&!t.incognito?'<span class="zz" title="Schläft – lädt beim Öffnen">💤 </span>':'')+(t.playing?'🔊 ':'')+esc(isBlank(t)?'Neuer Tab':(t.title||hostOf(t.url)||t.url));}
+function tabsBody(list,inc,all){
+  var empty=list.length||(inc&&incLocked&&all.length)?'':'<p class="hint" style="text-align:center;margin-top:30px">'+(tabQ.trim()?'Kein Tab passt zur Suche.':'Keine Tabs hier.')+'</p>';
+  if(set.tabList)return '<div class="tlist">'+list.map(function(t){
+    return '<div class="listrow'+(t===T?' cur':'')+'"><button class="main" data-act="tabsel" data-i="'+t.id+'"><b>'+tabName(t)+'</b><small>'+esc((t.group&&!tabsGroup?t.group+' · ':'')+(isBlank(t)?'':(hostOf(t.url)||t.url)))+'</small></button>'+
+      (t.incognito?'':'<button class="ib" data-act="tabgrp" data-i="'+t.id+'" aria-label="Gruppe">'+ic('dots')+'</button>')+'<button class="ib" data-act="tabclose" data-i="'+t.id+'" aria-label="Tab schließen">'+ic('x')+'</button></div>';}).join('')+'</div>'+empty;
+  return '<div class="tgrid">'+list.map(function(t){
+    var th=t.thumb?'style="background-image:url(data:image/jpeg;base64,'+t.thumb+')"':'';
+    return '<div class="tcard'+(t===T?' cur':'')+(t.incognito?' inc':'')+'"><div class="hd"><b>'+tabName(t)+'</b>'+
+      (t.incognito?'':'<button class="x" data-act="tabgrp" data-i="'+t.id+'" aria-label="Gruppe">'+ic('dots')+'</button>')+'<button class="x" data-act="tabclose" data-i="'+t.id+'" aria-label="Tab schließen">'+ic('x')+'</button></div>'+(t.group&&!tabsGroup?'<div class="grp">'+esc(t.group)+'</div>':'')+
+      '<button class="th" '+th+' data-act="tabsel" data-i="'+t.id+'" aria-label="Tab öffnen">'+(t.thumb?'':(isBlank(t)?'🦊':esc((hostOf(t.url)||'?').charAt(0).toUpperCase())))+'</button></div>';
+  }).join('')+'</div>'+empty;
+}
+function renderTabs(keep){
   var inc=tabsView==='inc';
   var all=tabs.filter(function(t){return !!t.incognito===inc;});
   var groups=[];all.forEach(function(t){if(t.group&&groups.indexOf(t.group)<0)groups.push(t.group);});
   if(groups.indexOf(tabsGroup)<0)tabsGroup='';
-  var list=inc&&incLocked?[]:all.filter(function(t){return !tabsGroup||t.group===tabsGroup;});
+  var list=inc&&incLocked?[]:all.filter(function(t){return (!tabsGroup||t.group===tabsGroup)&&tabMatch(t);});
+  if(keep&&$('#tbody')){$('#tbody').innerHTML=tabsBody(list,inc,all);return;}
   var gbar=!inc&&groups.length?'<div class="tabbar grps"><button class="chip" data-act="tgfilter" data-k="" aria-pressed="'+(!tabsGroup)+'">Alle</button>'+groups.map(function(g){return '<button class="chip" data-act="tgfilter" data-k="'+esc(g)+'" aria-pressed="'+(tabsGroup===g)+'">'+esc(g)+' · '+all.filter(function(t){return t.group===g;}).length+'</button>';}).join('')+'</div>':'';
   $('#tabsv').innerHTML='<div class="tabbar"><button class="chip" aria-pressed="'+(!inc)+'" data-act="tabsview" data-k="norm">Tabs</button>'+
     '<button class="chip" aria-pressed="'+inc+'" data-act="tabsview" data-k="inc">Inkognito</button><span class="grow"></span>'+
+    '<button class="btn sm" data-act="tablayout" aria-label="'+(set.tabList?'Als Kacheln zeigen':'Als Liste zeigen')+'">'+ic(set.tabList?'grid':'list')+'</button>'+
     (closedTabs.length&&!inc?'<button class="btn sm" data-act="closedlist" aria-label="Zuletzt geschlossen">'+ic('undo')+'</button>':'')+
     '<button class="btn sm" data-act="closeall">Alle schließen</button></div>'+gbar+
+    ((all.length>4||tabQ)&&!(inc&&incLocked)?'<input type="text" id="tab_q" placeholder="Tabs durchsuchen" value="'+esc(tabQ)+'" aria-label="Tabs durchsuchen" autocomplete="off">':'')+
     (inc&&incLocked&&all.length?'<div style="text-align:center;padding:30px 20px"><p class="hint">'+all.length+' Inkognito-Tab(s) gesperrt.</p><button class="btn pri" data-act="unlock" style="margin-top:12px">Entsperren</button></div>':'')+
-    '<div class="tgrid">'+list.map(function(t){
-      var th=t.thumb?'style="background-image:url(data:image/jpeg;base64,'+t.thumb+')"':'';
-      return '<div class="tcard'+(t===T?' cur':'')+(t.incognito?' inc':'')+'"><div class="hd"><b>'+(t!==T&&!t.nid&&t.url&&!t.incognito?'<span class="zz" title="Schläft – lädt beim Öffnen">💤 </span>':'')+esc(isBlank(t)?'Neuer Tab':(t.title||hostOf(t.url)||t.url))+'</b>'+
-        (t.incognito?'':'<button class="x" data-act="tabgrp" data-i="'+t.id+'" aria-label="Gruppe">'+ic('dots')+'</button>')+'<button class="x" data-act="tabclose" data-i="'+t.id+'" aria-label="Tab schließen">'+ic('x')+'</button></div>'+(t.group&&!tabsGroup?'<div class="grp">'+esc(t.group)+'</div>':'')+
-        '<button class="th" '+th+' data-act="tabsel" data-i="'+t.id+'" aria-label="Tab öffnen">'+(t.thumb?'':(isBlank(t)?'🦊':esc((hostOf(t.url)||'?').charAt(0).toUpperCase())))+'</button></div>';
-    }).join('')+'</div>'+(list.length||(inc&&incLocked&&all.length)?'':'<p class="hint" style="text-align:center;margin-top:30px">Keine Tabs hier.</p>');
+    '<div id="tbody">'+tabsBody(list,inc,all)+'</div>';
 }
 var tabsView='norm';
 
@@ -540,14 +584,16 @@ function menuSheet(){
   var cu=T&&!isBlank(T)?T.url:'',isB=bms.some(function(b){return b.url===cu;});
   function b(act,icon,txt,on,dis){return '<button data-act="'+act+'"'+(on?' class="on"':'')+(dis?' disabled style="opacity:.4"':'')+'>'+ic(icon)+txt+'</button>';}
   openSheet('<div class="mgrid">'+
-    b('newtab','plus','Neuer Tab')+b('newinc','mask','Inkognito-Tab')+b('bmtoggle','star',isB?'Lesezeichen weg':'Lesezeichen',isB,!cu)+
+    b('newtab','plus','Neuer Tab')+b('newinc','mask','Inkognito-Tab')+b('bmtoggle','star',isB?'Lesezeichen weg':'Lesezeichen setzen',isB,!cu)+
     b('bmlist','star','Lesezeichen')+b('histlist','clock','Verlauf')+b('dls','down','Downloads')+
     b('reader','book','Lesemodus',false,!cu)+b('translate','globe','Übersetzen',false,!cu)+b('site','sliders','Seiten-Einstellungen',false,!cu)+
     b('find','search','Auf Seite suchen',false,!cu)+b('desk','desk','Desktop-Seite',T&&T.desktop,!cu)+b('darkq','moon','Dunkle Seiten',set.dark)+
     b('pip','pip','Bild-im-Bild',false,!cu)+b('foxload','down','Mit Fox Loader laden',false,!cu)+b('jsrun','code','JS ausführen',false,!cu)+b('net','net','Netzwerk',false,!cu)+b('share','share','Teilen',false,!cu)+b('copyurl','copy','Link kopieren',false,!cu)+
     b('shortcut','home','Zum Startbildschirm',false,!cu)+b('dialpin','tab','Kachel auf Startseite',false,!cu)+b('print','print','Drucken / PDF',false,!cu)+
     b('offsave','offline','Offline speichern',false,!/^https?:/.test(cu))+b('offlist','offline','Offline-Seiten')+b('shot','shot','Ganze Seite als Bild',false,!cu)+
-    b('qr','qr','QR-Code scannen')+b('pwgen','key','Passwort erzeugen')+b('uslist','code','Userscripts')+
+    b('media','play','Video-Steuerung',mediaOpen,!cu)+b('autorl','timer',T&&T.autoRl?'Neu laden alle '+rlLabel(T.autoRl):'Automatisch neu laden',!!(T&&T.autoRl),!cu)+b('src','code','Quelltext',false,!/^https?:/.test(cu))+
+    b('addrfill','pin','Adresse einsetzen',false,!cu)+
+    b('qr','qr','QR-Code scannen')+b('pwgen','key','Passwort erzeugen')+b('uslist','code','Userscripts')+b('quit','power','Beenden')+
     '</div><button class="btn wide" data-act="settings">'+ic('gear')+' Einstellungen</button>');
 }
 var bmFolder='',bmQ='',histQ='';
@@ -726,24 +772,39 @@ async function settingsSheet(){
   openSheet('<h3>Einstellungen</h3>'+
     '<div class="srow"><b>Suchmaschine</b><div class="chips">'+engChips()+'<button class="chip" data-act="engadd">+ Eigene</button></div></div>'+
     sw('s_sugg','Suchvorschläge','Schlägt beim Tippen Suchbegriffe vor. Dafür geht das Getippte an die Suchmaschine (nicht in Inkognito-Tabs)',set.suggest)+
+    sw('s_tr','Übersetzen anbieten','Bei Seiten in einer fremden Sprache fragt Fox, ob er sie auf Deutsch übersetzen soll',set.trOffer!==false)+
     '<button class="srow" data-act="dialedit"><b>Startseite anpassen</b><small>Kacheln anheften, umbenennen, sortieren, Hintergrundbild</small></button>'+
     '<div class="srow"><b>Aussehen der App</b><div class="chips">'+['auto:Wie das Handy','light:Hell','dark:Dunkel'].map(function(x){var p=x.split(':');return '<button class="chip" data-act="theme" data-k="'+p[0]+'" aria-pressed="'+(set.theme===p[0])+'">'+p[1]+'</button>';}).join('')+'</div></div>'+
+    '<p class="lbl">Werbung und Datenschutz</p>'+
     sw('s_adblock','Werbeblocker','Blockt Werbung, Tracker und Pop-ups und blendet leere Werbeflächen aus',set.adblock)+
     sw('s_filters','Filterlisten EasyList + EasyList Germany','Blockt deutlich mehr Werbung und blendet Werbeflächen aus. Lädt etwa 3 MB, wird wöchentlich erneuert'+(flInfo?' · '+flInfo:''),set.filters)+
     (set.filters?'<button class="srow" data-act="flupd"><b>Filterlisten jetzt aktualisieren</b><small>'+(set.flTime?'Zuletzt: '+dateDE(set.flTime):'Noch nicht geladen')+'</small></button>':'')+
     sw('s_cookies','Cookie-Banner ausblenden','Versteckt bekannte Cookie-Hinweise. Falls eine Seite dann hängt: ausschalten',set.cookies)+
+    sw('s_clean','Tracking aus Links entfernen','Schneidet utm_…, fbclid, gclid und ähnliche Verfolgungs-Anhänge ab, beim Öffnen und beim Teilen',set.clean!==false)+
+    sw('s_gpc','„Nicht verfolgen“-Signal senden','Teilt Seiten mit (GPC), dass deine Daten nicht verkauft oder weitergegeben werden sollen. Ob sie sich daran halten, liegt bei der Seite',set.gpc!==false)+
+    '<button class="srow" data-act="exitset"><b>Beim Beenden löschen</b><small>'+exitSummary()+'</small></button>'+
     sw('s_pull','Ziehen zum Neuladen','Ganz oben auf der Seite nach unten ziehen lädt sie neu',set.pull)+
     '<button class="srow" data-act="hostsupd"><b>Werbeblocker-Liste aktualisieren</b><small>Lädt die große Hosts-Liste von StevenBlack'+(hostsInfo?' · '+hostsInfo:'')+'</small></button>'+
+    '<p class="lbl">Bedienung und Darstellung</p>'+
     sw('s_bbar','Adressleiste unten','Die Leiste sitzt über den Knöpfen, besser für eine Hand',set.barBottom)+
     sw('s_hide','Leisten beim Scrollen ausblenden','Nach unten wischen versteckt sie, nach oben zeigt sie wieder',set.autohide)+
+    '<div class="srow zrow"><b>Schriftgröße aller Seiten</b><button class="btn sm" data-act="tzoom" data-k="-10" aria-label="Kleiner">A−</button><span id="tzv">'+(set.textZoom||100)+' %</span><button class="btn sm" data-act="tzoom" data-k="10" aria-label="Größer">A+</button></div>'+
+    sw('s_zoom','Zoom überall erlauben','Auch Seiten, die das Vergrößern mit zwei Fingern sperren, lassen sich zoomen. Bei Karten-Seiten kann das stören',!!set.forceZoom)+
+    '<p class="lbl">Passwörter und Formulare</p>'+
     sw('s_pw','Passwörter speichern anbieten','Nach einer Anmeldung fragt Fox Browser, ob er die Daten merken soll',set.pwOffer)+
-    '<button class="srow" data-act="pwlist"><b>Gespeicherte Passwörter</b><small>Ansehen und löschen, nur mit Fingerabdruck oder Display-Sperre</small></button>'+
+    '<button class="srow" data-act="pwlist"><b>Gespeicherte Passwörter</b><small>Ansehen, prüfen und löschen, nur mit Fingerabdruck oder Display-Sperre</small></button>'+
+    '<button class="srow" data-act="addrlist"><b>Adressen für Formulare</b><small>'+(addrs.length?addrs.length+' gespeichert · Einsetzen über Menü › Adresse einsetzen':'Name und Anschrift einmal speichern, dann mit einem Tipp einsetzen')+'</small></button>'+
+    '<p class="lbl">Videos und Musik</p>'+
     sw('s_pip','Bild-im-Bild beim Verlassen','Läuft ein Video, spielt es beim Wechsel zum Startbildschirm im kleinen Fenster weiter',set.autoPip)+
+    sw('s_bgplay','Audio im Hintergrund','Musik und Videos laufen weiter, wenn du die App verlässt oder den Bildschirm sperrst. Steuerung in der Benachrichtigung',set.bgPlay!==false)+
+    sw('s_land','Vollbild-Videos quer','Breite Videos drehen sich im Vollbild automatisch ins Querformat',set.landscape!==false)+
+    '<p class="lbl">Weiteres</p>'+
     sw('s_dark','Dunkle Webseiten','Färbt helle Seiten dunkel ein (Bilder und Videos bleiben normal)',set.dark)+
     sw('s_desk','Neue Tabs als Desktop-Seite','Zeigt Webseiten in der großen Ansicht',set.desktop)+
     sw('s_https','Nur HTTPS','Lädt Seiten verschlüsselt. Geht das nicht, fragt Fox Browser vorher nach',set.httpsOnly)+
     sw('s_inclock','Inkognito-Tabs sperren','Beim Verlassen der App werden Inkognito-Tabs gesperrt (Fingerabdruck oder Display-Sperre)',set.incLock)+
     sw('s_sleep','Hintergrund-Tabs schlafen legen','Tabs, die 10 Minuten nicht benutzt wurden, geben Speicher frei und laden beim Öffnen neu (Videos und Musik laufen weiter)',set.sleep)+
+    '<p class="lbl">Daten und App</p>'+
     '<button class="srow" data-act="logsheet"><b>Fehlerprotokoll</b><small>Abstürze und Ladefehler ansehen und mir schicken</small></button>'+
     '<button class="srow" data-act="backup"><b>Sichern und wiederherstellen</b><small>Lesezeichen, Verlauf und Userscripts exportieren oder einlesen</small></button>'+
     '<button class="srow" data-act="perms"><b>Kamera, Mikrofon, Standort</b><small>Seiten fragen dich vorher. Android-Rechte ändern</small></button>'+
@@ -759,6 +820,12 @@ async function settingsSheet(){
   bind('s_filters',function(v){set.filters=v;saveSet();pushOpts();if(v&&!set.flTime)loadFilters(true);settingsSheet();});
   bind('s_sugg',function(v){set.suggest=v;saveSet();});
   bind('s_sleep',function(v){set.sleep=v;saveSet();});
+  bind('s_tr',function(v){set.trOffer=v;saveSet();});
+  bind('s_clean',function(v){set.clean=v;saveSet();pushOpts();});
+  bind('s_gpc',function(v){set.gpc=v;saveSet();pushOpts();});
+  bind('s_zoom',function(v){set.forceZoom=v;saveSet();pushOpts();toast('Gilt ab dem nächsten Laden einer Seite.');});
+  bind('s_bgplay',function(v){set.bgPlay=v;saveSet();pushOpts();});
+  bind('s_land',function(v){set.landscape=v;saveSet();pushOpts();});
   bind('s_cookies',function(v){set.cookies=v;saveSet();pushOpts();});
   bind('s_pull',function(v){set.pull=v;saveSet();pushOpts();});
   bind('s_pw',function(v){set.pwOffer=v;saveSet();pushOpts();});
@@ -771,7 +838,195 @@ async function settingsSheet(){
   bind('s_inclock',function(v){set.incLock=v;saveSet();if(!v&&incLocked){incLocked=false;}});
   bind('s_upd',function(v){set.autoUpd=v;saveSet();});
 }
-function pushOpts(){if(K)K.setOptions({adblock:set.adblock,dark:set.dark,cosmetic:true,cookies:set.cookies,pull:set.pull,pwOffer:set.pwOffer,autoPip:set.autoPip,httpsOnly:!!set.httpsOnly,filters:!!set.filters});}
+function pushOpts(){if(K)K.setOptions({adblock:set.adblock,dark:set.dark,cosmetic:true,cookies:set.cookies,pull:set.pull,pwOffer:set.pwOffer,autoPip:set.autoPip,httpsOnly:!!set.httpsOnly,filters:!!set.filters,bgPlay:set.bgPlay!==false,clean:set.clean!==false,gpc:set.gpc!==false,forceZoom:!!set.forceZoom,textZoom:set.textZoom||100,landscape:set.landscape!==false});}
+
+/* Tracking-Anhänge aus Links */
+var TRACK_RE=/^(utm_.*|hsa_.*|mtm_.*|fbclid|gclid|gclsrc|dclid|gbraid|wbraid|msclkid|yclid|twclid|ttclid|igshid|igsh|mc_cid|mc_eid|_hsenc|_hsmi|__hssc|__hstc|__hsfp|hsctatracking|mkt_tok|oly_anon_id|oly_enc_id|vero_id|vero_conv|wickedid|li_fat_id|srsltid|_ga|_gl|ref_src|guce_referrer|guce_referrer_sig|_branch_match_id|_branch_referrer|s_kwcid|ef_id|epik|rb_clickid|pk_campaign|pk_kwd|pk_keyword|pk_source|pk_medium|pk_content|pk_cid)$/i;
+function cleanU(u){
+  u=String(u||'');if(set.clean===false||!/^https?:\/\/[^?#]*\?/i.test(u))return u;
+  try{var q=u.indexOf('?'),h=u.indexOf('#',q),base=u.slice(0,q),qs=h<0?u.slice(q+1):u.slice(q+1,h),fr=h<0?'':u.slice(h);
+    var si=/(^|\.)youtube\.com$|^youtu\.be$|(^|\.)spotify\.com$/.test(hostOf(u)),ch=false;
+    var keep=qs.split('&').filter(function(p){var k=p.split('=')[0].toLowerCase();if(TRACK_RE.test(k)||(si&&k==='si')){ch=true;return false;}return p!=='';});
+    return ch?base+(keep.length?'?'+keep.join('&'):'')+fr:u;}catch(e){return u;}
+}
+
+/* Video-Steuerung */
+var mediaOpen=false,mTimer=0,mState=null,RATES=[1,1.25,1.5,1.75,2,0.5,0.75];
+function fmtT(x){x=Math.max(0,Math.floor(x||0));var h=Math.floor(x/3600),m=Math.floor(x%3600/60),sx=x%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(sx).padStart(2,'0');}
+async function mediaCall(c,v){
+  if(!K||!T||!T.nid)return null;
+  try{var r=await K.evalJs({id:T.nid,code:'window.__foxMedia?__foxMedia('+JSON.stringify(c)+','+(+v||0)+'):"none"'});
+    var x=JSON.parse((r&&r.value)||'null');if(x==null)return null;if(x==='none')return {none:true};
+    try{return JSON.parse(x);}catch(y){return {};}}catch(e){return null;}
+}
+function mediaRender(st){
+  if(!st||!st.has)return;mState=st;var p=$('#mplay');
+  p.innerHTML=ic(st.playing?'pause':'play');p.setAttribute('aria-label',st.playing?'Pause':'Abspielen');
+  $('#mrate').textContent=String(Math.round((st.rate||1)*100)/100).replace('.',',')+'×';
+  $('#mtime').textContent=fmtT(st.t)+(st.d?' / '+fmtT(st.d):' · Live');
+}
+async function openMedia(){
+  closeSheet();if(!T||!T.nid){toast('Erst eine Seite öffnen.');return;}
+  var st=await mediaCall('info');
+  if(!st){toast('Die Seite antwortet nicht.');return;}
+  if(st.none){toast('Lade die Seite einmal neu, dann geht die Video-Steuerung.');return;}
+  if(!st.has){toast('Auf dieser Seite gibt es kein Video und keine Musik, das Fox steuern kann (eingebettete Fremd-Player gehen nicht).',5000);return;}
+  closeFind();mediaOpen=true;$('#mediabar').hidden=false;mediaRender(st);
+  clearInterval(mTimer);mTimer=setInterval(async function(){if(!mediaOpen||document.hidden)return;mediaRender(await mediaCall('info'));},1000);
+}
+function closeMedia(){if(!mediaOpen)return;mediaOpen=false;$('#mediabar').hidden=true;clearInterval(mTimer);}
+
+/* Übersetzen anbieten */
+var LANGS={en:'Englisch',fr:'Französisch',es:'Spanisch',it:'Italienisch',nl:'Niederländisch',pl:'Polnisch',tr:'Türkisch',ru:'Russisch',pt:'Portugiesisch',sv:'Schwedisch',da:'Dänisch',no:'Norwegisch',nb:'Norwegisch',fi:'Finnisch',cs:'Tschechisch',sk:'Slowakisch',hu:'Ungarisch',ro:'Rumänisch',el:'Griechisch',uk:'Ukrainisch',hr:'Kroatisch',sr:'Serbisch',bg:'Bulgarisch',sl:'Slowenisch',ja:'Japanisch',zh:'Chinesisch',ko:'Koreanisch',ar:'Arabisch',he:'Hebräisch',fa:'Persisch',hi:'Hindi',th:'Thailändisch',vi:'Vietnamesisch',id:'Indonesisch'};
+var trSeen=load('fk-trseen',{}),trSess={};
+async function trOffer(t){
+  if(set.trOffer===false||!K||t!==T||!t.nid||!/^https?:/.test(t.url))return;
+  var h=hostOf(t.url);if(!h||trSess[h]||/(^|\.)translate\.goog$|^translate\.google\./.test(h)||(trSeen[h]||0)>=2)return;
+  trSess[h]=1;
+  try{var r=await K.evalJs({id:t.nid,code:"(document.documentElement.lang||'').toLowerCase()"});var l=String(JSON.parse((r&&r.value)||'""')||'').slice(0,2);
+    if(!/^[a-z]{2}$/.test(l)||l==='de'||t!==T||sheetOpen||tabsOpen||editing)return;
+    trSeen[h]=(trSeen[h]||0)+1;var ks=Object.keys(trSeen);if(ks.length>400)delete trSeen[ks[0]];save('fk-trseen',trSeen);
+    toastAct('Seite auf '+(LANGS[l]||'einer fremden Sprache'),'Übersetzen',function(){trSeen[h]=0;save('fk-trseen',trSeen);return nav('https://translate.google.com/translate?sl=auto&tl=de&hl=de&u='+encodeURIComponent(T.url));},8000);
+  }catch(e){}
+}
+
+/* Automatisch neu laden */
+var RLJS="(function(){var a=document.activeElement;if(a&&(/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)||a.isContentEditable))return 0;location.reload();return 1})()";
+function rlLabel(x){return x<60?x+' s':(x/60)+' min';}
+setInterval(function(){if(!K)return;var now=Date.now();tabs.forEach(function(t){if(t.autoRl&&t.nid&&now>=(t.rlAt||0)){t.rlAt=now+t.autoRl*1000;t.used=now;K.evalJs({id:t.nid,code:RLJS}).catch(function(){});}});},2000);
+function rlSheet(){
+  var cur=(T&&T.autoRl)||0;
+  openSheet('<h3>Automatisch neu laden</h3><p class="hint">Lädt '+esc(hostOf(T.url))+' regelmäßig neu, solange der Tab offen ist, auch im Hintergrund. Während du etwas eintippst, wartet Fox.</p><div class="chips">'+
+    [[0,'Aus'],[10,'10 s'],[30,'30 s'],[60,'1 min'],[300,'5 min'],[900,'15 min']].map(function(x){return '<button class="chip" data-act="rlset" data-k="'+x[0]+'" aria-pressed="'+(cur===x[0])+'">'+x[1]+'</button>';}).join('')+'</div>');
+}
+
+/* Quelltext */
+var srcText='',srcMode='orig',srcQ='',srcHit=0,SRC_MAX=1500000;
+var SRC_ORIG="(function(){try{var x=new XMLHttpRequest();x.open('GET',location.href,false);x.send();if(x.status>=200&&x.status<400&&x.responseText)return x.responseText}catch(e){}return null})()";
+var SRC_DOM="(function(){var d=document.doctype?'<!DOCTYPE '+document.doctype.name+'>\\n':'';return d+document.documentElement.outerHTML})()";
+async function srcSheet(mode){
+  if(!K||!T||!T.nid)return;srcMode=mode||'orig';
+  openSheet('<h3>Quelltext</h3><p class="hint">Wird geladen …</p>');
+  var x=null;try{var r=await K.evalJs({id:T.nid,code:srcMode==='orig'?SRC_ORIG:SRC_DOM});x=JSON.parse((r&&r.value)||'null');}catch(e){}
+  if(x==null&&srcMode==='orig'){srcMode='dom';try{var r2=await K.evalJs({id:T.nid,code:SRC_DOM});x=JSON.parse((r2&&r2.value)||'null');}catch(e){}}
+  if(!sheetOpen)return;
+  srcText=String(x||'');srcQ='';srcHit=0;
+  openSheet('<h3>Quelltext</h3><div class="chips"><button class="chip" data-act="srcmode" data-k="orig" aria-pressed="'+(srcMode==='orig')+'">Original</button><button class="chip" data-act="srcmode" data-k="dom" aria-pressed="'+(srcMode==='dom')+'">Aktuell (nach JavaScript)</button></div>'+
+    '<div class="srcbar"><input type="text" id="src_q" placeholder="Im Quelltext suchen" aria-label="Im Quelltext suchen" autocomplete="off"><small id="src_n"></small><button class="ib" data-act="srcprev" aria-label="Vorheriger Treffer">↑</button><button class="ib" data-act="srcnext" aria-label="Nächster Treffer">↓</button></div>'+
+    '<pre class="mono src" id="srcv">'+esc(srcText.slice(0,SRC_MAX))+'</pre>'+
+    '<small class="hint">'+Math.max(1,Math.round(srcText.length/1024)).toLocaleString('de-DE')+' KB'+(srcText.length>SRC_MAX?' · angezeigt sind die ersten 1,5 MB':'')+'</small>'+
+    '<button class="btn wide" data-act="srccopy">'+ic('copy')+' Kopieren</button><button class="btn wide" data-act="srcsave">'+ic('down')+' Als Datei speichern</button>');
+}
+function srcFind(step){
+  var pre=$('#srcv');if(!pre)return;var q=srcQ,txt=srcText.slice(0,SRC_MAX),n=$('#src_n');
+  if(step==null){
+    if(!q||q.length<2){pre.innerHTML=esc(txt);n.textContent='';return;}
+    var lq=q.toLowerCase(),lt=txt.toLowerCase(),out='',pos=0,c=0,k;
+    while((k=lt.indexOf(lq,pos))>=0&&c<3000){out+=esc(txt.slice(pos,k))+'<mark>'+esc(txt.slice(k,k+q.length))+'</mark>';pos=k+q.length;c++;}
+    pre.innerHTML=out+esc(txt.slice(pos));srcHit=0;
+  }
+  var ms=pre.querySelectorAll('mark');if(!ms.length){n.textContent=q&&q.length>=2?'0':'';return;}
+  if(step)srcHit=(srcHit+step+ms.length)%ms.length;
+  [].forEach.call(ms,function(m){m.classList.remove('cur');});var cm=ms[srcHit];cm.classList.add('cur');
+  n.textContent=(srcHit+1)+'/'+ms.length+(ms.length>=3000?'+':'');
+  pre.scrollTop=Math.max(0,cm.offsetTop-pre.clientHeight/3);
+}
+
+/* Adressen für Formulare */
+var addrs=load('fk-addr',[]);
+var ADDR_F=[['label','Bezeichnung, z. B. Zuhause'],['first','Vorname'],['last','Nachname'],['company','Firma (optional)'],['street','Straße und Hausnummer'],['zip','PLZ'],['city','Ort'],['country','Land'],['phone','Telefon'],['email','E-Mail']];
+function addrSheet(){
+  openSheet('<h3>Adressen für Formulare</h3><p class="hint">Fox setzt sie über Menü › Adresse einsetzen in Bestell- und Anmeldeformulare ein. Sie bleiben auf dem Handy und stehen nicht in der Sicherung.</p>'+
+    addrs.map(function(a,i){return '<div class="listrow"><button class="main" data-act="addredit" data-i="'+i+'"><b>'+esc(a.label||((a.first||'')+' '+(a.last||'')).trim()||'Adresse')+'</b><small>'+esc([a.street,[a.zip,a.city].filter(Boolean).join(' ')].filter(Boolean).join(', '))+'</small></button><button class="ib" data-act="addrdel" data-i="'+i+'" aria-label="Löschen">'+ic('trash')+'</button></div>';}).join('')+
+    '<button class="btn pri wide" data-act="addrnew">'+ic('plus')+' Neue Adresse</button>');
+}
+function addrEdit(i){
+  var a=i>=0?addrs[i]:{country:'Deutschland'};
+  openSheet('<h3>'+(i>=0?'Adresse ändern':'Neue Adresse')+'</h3>'+ADDR_F.map(function(f){return '<input type="text" id="ad_'+f[0]+'" placeholder="'+f[1]+'" aria-label="'+f[1]+'" value="'+esc(a[f[0]]||'')+'"'+(f[0]==='phone'?' inputmode="tel"':f[0]==='email'?' inputmode="email" autocapitalize="none"':'')+' autocomplete="off">';}).join('')+
+    '<button class="btn pri wide" data-act="addrsave" data-i="'+i+'">Speichern</button>');
+}
+function ccOf(c){c=String(c||'').trim().toLowerCase();return {deutschland:'DE',germany:'DE',de:'DE','österreich':'AT',austria:'AT',at:'AT',schweiz:'CH',switzerland:'CH',ch:'CH',niederlande:'NL',belgien:'BE',frankreich:'FR',italien:'IT',spanien:'ES',polen:'PL',luxemburg:'LU',liechtenstein:'LI','dänemark':'DK'}[c]||'';}
+function ADDRFN(d){
+  var n=0;
+  function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden';}
+  function setv(e,v){
+    if(v==null||v==='')return;
+    if(e.tagName==='SELECT'){var o=[].slice.call(e.options),c=String(d.country||'').toLowerCase(),lv=String(v).toLowerCase();
+      var m=o.filter(function(x){return d.cc&&String(x.value).toUpperCase()===d.cc;})[0]||o.filter(function(x){var t=x.text.trim().toLowerCase();return t===lv||t===c;})[0]||o.filter(function(x){return x.text.trim().toLowerCase().indexOf(lv)===0;})[0];
+      if(m&&e.value!==m.value){e.value=m.value;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));n++;}return;}
+    var pr=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+    try{e.focus();}catch(x){}
+    Object.getOwnPropertyDescriptor(pr,'value').set.call(e,String(v));
+    e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));
+    try{e.blur();}catch(x){}n++;}
+  function lab(e){var t='';try{if(e.labels&&e.labels.length)t=e.labels[0].innerText;}catch(x){}
+    return ((e.name||'')+' '+(e.id||'')+' '+(e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')+' '+t).toLowerCase();}
+  var AC={'given-name':'first','family-name':'last','name':'full','organization':'company','street-address':'street','address-line1':'street','address-line2':'skip','address-line3':'skip','postal-code':'zip','address-level2':'city','address-level1':'skip','country':'cc','country-name':'country','tel':'phone','tel-national':'phone','email':'email','username':'skip','new-password':'skip','current-password':'skip','bday':'skip','one-time-code':'skip'};
+  var HOUSE=/hausnummer|hausnr|haus-?nr|house.?n|street.?n(o|um)|\bnr\b/,STR=/stra(ss|ß)e|street|anschrift/;
+  function isHouse(l){return HOUSE.test(l)&&!STR.test(l.replace(/street.?n(o|um)\w*/g,''));}
+  var RX=[['skip',/zusatz|line.?2|address.?2|addition|c\/o|user.?name|benutzer|login|nick|passw|kennw|coupon|gutschein|captcha|packstation|postnummer/],['email',/e-?mail/],['phone',/\btel|phone|mobil|handy|rufnummer/],['zip',/plz|postleitzahl|zip|postal|postcode/],['house',{test:isHouse}],['city',/\bort\b|stadt|city|town|wohnort/],['full',/full.?name|vollst/],['first',/vorname|first.?name|given|(^|[^a-z])fname/],['last',/nachname|last.?name|surname|family|(^|[^a-z])lname|zuname/],['company',/firma|company|organi[sz]ation|unternehmen/],['country',/\bland\b|country/],['street',/stra(ss|ß)e|street|address|anschrift|adresse/],['full',/\bname\b/]];
+  var els=[].slice.call(document.querySelectorAll('input,select,textarea')).filter(function(e){var ty=(e.type||'text').toLowerCase();
+    return vis(e)&&!e.disabled&&!e.readOnly&&!/^(hidden|password|checkbox|radio|submit|button|file|image|reset|search|date|number|range|color|time|month|week|datetime-local)$/.test(ty);});
+  var ks=els.map(function(e){
+    var ac=String(e.getAttribute('autocomplete')||'').toLowerCase().split(/\s+/).pop(),k=null;
+    if(ac&&Object.prototype.hasOwnProperty.call(AC,ac))k=AC[ac];
+    if(k==null){if(e.type==='email')k='email';else if(e.type==='tel')k='phone';}
+    if(k==null){var l=lab(e);for(var i=0;i<RX.length;i++){if(RX[i][1].test(l)){k=RX[i][0];break;}}}
+    return k;});
+  var HH=[];els.forEach(function(e,i){if(ks[i]==='house')HH.push(e.form||null);});
+  var sm=String(d.street||'').trim().match(/^(.*?)[\s,]+(\d+\s*[a-zA-Z]?(?:\s*[-\/]\s*\d+\s*[a-zA-Z]?)?)$/);
+  var V={first:d.first,last:d.last,full:((d.first||'')+' '+(d.last||'')).trim(),company:d.company,street:d.street,streetOnly:sm?sm[1]:d.street,house:sm?sm[2]:'',zip:d.zip,city:d.city,country:d.country,phone:d.phone,email:d.email};
+  els.forEach(function(e,i){
+    var k=ks[i];
+    if(!k||k==='skip')return;
+    if(e.tagName!=='SELECT'&&e.value)return;
+    if(k==='cc'){setv(e,e.tagName==='SELECT'?(d.cc||d.country):d.cc);return;}
+    if(e.tagName==='SELECT'&&k!=='country')return;
+    if(k==='street'&&sm&&HH.indexOf(e.form||null)>=0){setv(e,V.streetOnly);return;}
+    setv(e,V[k]);});
+  return n;
+}
+async function addrFill(a){
+  if(!K||!T||!T.nid)return;
+  var d=Object.assign({},a,{cc:ccOf(a.country)});
+  try{var r=await K.evalJs({id:T.nid,code:'('+ADDRFN.toString()+')('+JSON.stringify(d)+')'});var n=parseInt(JSON.parse((r&&r.value)||'0'),10)||0;
+    toast(n?n+' Feld'+(n>1?'er':'')+' ausgefüllt. Bitte kurz prüfen.':'Kein passendes Formular gefunden. Öffne zuerst das Formular auf der Seite.',4500);}catch(e){toast('Ausfüllen ging nicht.');}
+}
+
+/* Beim Beenden löschen */
+function exitAny(){var x=set.exitClear||{};return !!(x.hist||x.cookies||x.cache||x.tabs);}
+function exitSummary(){var x=set.exitClear||{},a=[];if(x.hist)a.push('Verlauf');if(x.cookies)a.push('Cookies');if(x.cache)a.push('Zwischenspeicher');if(x.tabs)a.push('Tabs');return a.length?a.join(', ')+' · über Menü › Beenden':'Aus · Verlauf, Cookies oder Tabs automatisch löschen';}
+function exitSheet(){
+  var x=set.exitClear||{};
+  function cb(k,t,sub){return '<div class="srow line"><div><b>'+t+'</b><small>'+sub+'</small></div><input type="checkbox" class="sw" id="ex_'+k+'"'+(x[k]?' checked':'')+' aria-label="'+t+'"></div>';}
+  openSheet('<h3>Beim Beenden löschen</h3><p class="hint">Gilt, wenn du über Menü › Beenden schließt. Wischst du die App aus der Übersicht oder beendet Android sie im Hintergrund, löscht Fox beim nächsten Start. Passwörter, Lesezeichen und Einstellungen bleiben.</p>'+
+    cb('hist','Verlauf','Besuchte Seiten und „Zuletzt geschlossen“')+cb('cookies','Cookies und Website-Daten','Meldet dich auf allen Webseiten ab')+cb('cache','Zwischenspeicher','Gespeicherte Bilder und Dateien von Webseiten')+cb('tabs','Offene Tabs','Startet mit einem leeren Tab')+
+    '<button class="btn pri wide" data-act="quit">'+ic('power')+' Jetzt beenden</button>');
+  ['hist','cookies','cache','tabs'].forEach(function(k){var el=$('#ex_'+k);if(el)el.addEventListener('change',function(e){var o=Object.assign({},set.exitClear||{});o[k]=e.target.checked;set.exitClear=o;saveSet();});});
+}
+async function doExitClear(){
+  var x=set.exitClear||{};
+  if(x.hist){hist=[];saveHist();closedTabs.forEach(function(c){if(K&&!tabs.some(function(t){return t.id===c.id;}))K.dropState({key:String(c.id)});});closedTabs=[];save('fk-closed',[]);}
+  if(x.tabs){var sv=load('fk-tabs',null);if(sv&&sv.list&&K)sv.list.forEach(function(t){K.dropState({key:String(t.id)});});save('fk-tabs',null);thumbs={};save('fk-thumbs',{});}
+  if((x.cookies||x.cache)&&K){try{await K.clearData({cookies:!!x.cookies,cache:!!x.cache});}catch(e){}}
+}
+
+/* Passwort-Check */
+async function pwCheckSheet(){
+  if(!K)return;
+  openSheet('<h3>Passwörter prüfen</h3><p class="hint">Fox prüft, ob deine Passwörter in bekannten Datenlecks auftauchen (Dienst „Have I Been Pwned“). Dafür gehen nur die ersten 5 Zeichen eines Prüfwerts ins Netz, nie das Passwort selbst.</p><p class="hint"><b>Prüfe …</b></p>');
+  try{var r=await K.pwCheck();var l=(r&&r.list)||[];
+    var bad=l.filter(function(x){return x.leaks>0||x.weak||x.reused>1;});
+    bad.sort(function(a,b){return ((b.leaks>0)-(a.leaks>0))||(b.reused-a.reused);});
+    var nl=l.filter(function(x){return x.leaks>0;}).length,nr=l.filter(function(x){return x.reused>1;}).length,nw=l.filter(function(x){return x.weak;}).length;
+    openSheet('<h3>Passwörter prüfen</h3>'+
+      '<div class="srow"><b>'+(bad.length?bad.length+' von '+l.length+' Passwörtern solltest du ändern':'Alles in Ordnung: '+l.length+' Passwörter geprüft')+'</b><small>'+nl+' in Datenlecks · '+nr+' mehrfach benutzt · '+nw+' zu schwach</small></div>'+
+      bad.map(function(x){var w=[];if(x.leaks>0)w.push('in Datenlecks ('+Number(x.leaks).toLocaleString('de-DE')+'×)');if(x.reused>1)w.push('auf '+x.reused+' Seiten gleich');if(x.weak)w.push('zu schwach');
+        return '<div class="listrow"><button class="main" data-act="open" data-u="https://'+esc(x.host)+'/"><b>'+esc(x.host)+'</b><small style="white-space:normal'+(x.leaks>0?';color:var(--bad)':'')+'">'+esc((x.user?x.user+' · ':'')+w.join(' · '))+'</small></button></div>';}).join('')+
+      (bad.length?'<p class="hint">Tippe auf eine Seite, melde dich an und ändere dort das Passwort. Fox fragt danach, ob er das neue speichern soll. Ein sicheres Passwort erzeugt Menü › Passwort erzeugen.</p>':'')+
+      '<button class="btn wide" data-act="close">Fertig</button>');
+  }catch(e){var m=errText(e);openSheet('<h3>Passwörter prüfen</h3><p class="hint">'+(m==='net'?'Keine Verbindung zum Prüfdienst. Versuch es später nochmal.':'Prüfen ging nicht: '+esc(m.slice(0,80)))+'</p><button class="btn wide" data-act="close">OK</button>');}
+}
 
 /* Userscripts */
 function globRe(g){return '^'+String(g||'*').trim().replace(/[.+?^${}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*')+'$';}
@@ -800,10 +1055,16 @@ function siteSheet(){
   function sel(id,label,v,gl){return '<div class="srow line"><div><b>'+label+'</b><small>Allgemein: '+(gl?'an':'aus')+'</small></div><select id="ss_'+id+'" aria-label="'+label+'"><option value=""'+(v==null?' selected':'')+'>Standard</option><option value="1"'+(v===true?' selected':'')+'>An</option><option value="0"'+(v===false?' selected':'')+'>Aus</option></select></div>';}
   openSheet('<h3>'+esc(k)+'</h3><p class="hint">Gilt nur für diese Seite. „Standard“ nimmt die allgemeine Einstellung.</p>'+
     sel('ab','Werbeblocker',o.ab,set.adblock)+sel('ck','Cookie-Banner ausblenden',o.ck,set.cookies)+sel('dk','Dunkle Seite',o.dk,set.dark)+sel('desk','Desktop-Seite',o.desk,set.desktop)+sel('js','JavaScript',o.js,true)+sel('img','Bilder laden',o.img,true)+
-    '<div class="srow zrow"><b>Textgröße</b><button class="btn sm" data-act="sitezoom" data-k="-10">A−</button><span id="sz">'+(o.zoom||100)+' %</span><button class="btn sm" data-act="sitezoom" data-k="10">A+</button></div>'+
+    '<div class="srow zrow"><b>Textgröße</b><button class="btn sm" data-act="sitezoom" data-k="-10">A−</button><span id="sz">'+(o.zoom||set.textZoom||100)+' %</span><button class="btn sm" data-act="sitezoom" data-k="10">A+</button></div>'+
     '<button class="btn pri wide" data-act="siteapply">Übernehmen und neu laden</button>'+
+    (K&&T&&T.nid&&/^https?:/.test(T.url)?'<div class="srow"><b>Cookies und Website-Daten</b><small id="sckc">Wird gelesen …</small><button class="btn wide" data-act="siteclr">'+ic('trash')+' Für diese Seite löschen</button></div>':'')+
     (sites[k]?'<button class="btn wide" data-act="sitereset">Zurücksetzen</button>':'')+
     (Object.keys(sites).length?'<button class="btn wide" data-act="sitelist">Alle Seiten mit eigenen Einstellungen ('+Object.keys(sites).length+')</button>':''));
+}
+function siteCookies(){
+  if(!K||!T||!T.nid)return;
+  K.siteData({id:T.nid}).then(function(r){var el=$('#sckc');if(!el)return;var l=(r&&r.list)||[];
+    el.textContent=l.length?l.length+' Cookie'+(l.length>1?'s':'')+': '+l.slice(0,8).join(', ')+(l.length>8?' …':''):'Keine Cookies. Gespeicherte Daten der Seite werden trotzdem mit gelöscht.';}).catch(function(){var el=$('#sckc');if(el)el.textContent='Lässt sich nicht lesen.';});
 }
 function siteListSheet(){
   var ks=Object.keys(sites).sort();
@@ -1002,7 +1263,7 @@ async function pwSheet(){
     '<p class="hint">Die Passwörter liegen verschlüsselt im Schlüsselspeicher von Android und verlassen das Handy nicht.</p>'+pwTools());
 }
 function pwTools(){
-  return '<button class="btn wide" data-act="pwgen">'+ic('key')+' Passwort erzeugen</button>'+
+  return (pwList.length?'<button class="btn wide" data-act="pwcheck">'+ic('shield')+' Passwörter prüfen (Datenlecks)</button>':'')+'<button class="btn wide" data-act="pwgen">'+ic('key')+' Passwort erzeugen</button>'+
     '<div class="srow"><b>Passwörter einlesen</b><small>CSV-Datei aus Kiwi, Chrome, Firefox oder Bitwarden. In Kiwi: Einstellungen › Passwörter › ⋮ › Passwörter exportieren.</small><input type="file" id="pw_f" accept=".csv,text/csv,text/comma-separated-values,text/plain" aria-label="CSV-Datei wählen"></div>'+
     (pwList.length?'<button class="btn wide" data-act="pwexport">'+ic('down')+' Als CSV-Datei speichern</button>':'');
 }
@@ -1021,20 +1282,30 @@ function backupSheet(){
   openSheet('<h3>Sichern und wiederherstellen</h3>'+
     '<button class="btn pri wide" data-act="bkexp">'+ic('share')+' Exportieren (kopieren und teilen)</button>'+
     '<button class="btn wide" data-act="bkfile">'+ic('down')+' Als Datei in „Download“ speichern</button>'+
+    '<div class="srow line"><div><b>Jede Woche automatisch sichern</b><small>Datei „Fox-Browser-Sicherung-automatisch.json“ im Ordner „Download“, wird jede Woche überschrieben. Ohne Passwörter'+(set.bkAuto?' · Zuletzt: '+dateDE(set.bkAuto):'')+'</small></div><input type="checkbox" class="sw" id="bk_auto"'+(set.autoBk!==false?' checked':'')+' aria-label="Jede Woche automatisch sichern"></div>'+
     '<p class="hint">Der Export enthält Lesezeichen, die letzten 300 Verlaufseinträge und deine Userscripts als Text. Speichere ihn zum Beispiel in einer Notiz.</p>'+
     '<div class="srow"><b>Lesezeichen aus Kiwi, Chrome oder Firefox</b><small>Wähle die exportierte Lesezeichen-Datei (.html) oder füge den Text darunter ein. Auch eine einfache Liste mit Links geht.</small><input type="file" id="bk_f" accept=".html,.htm,.txt,.json,text/html,text/plain,application/json" aria-label="Datei wählen"></div>'+
     '<textarea id="bk_t" placeholder="Hier gesicherte Daten oder Links einfügen" spellcheck="false" aria-label="Sicherung"></textarea>'+
     '<button class="btn wide" data-act="bkimp">Einlesen</button>');
+  var ba=$('#bk_auto');if(ba)ba.addEventListener('change',function(e){set.autoBk=e.target.checked;saveSet();if(set.autoBk)autoBackup(true).then(function(ok){if(ok)toast('Sicherung gespeichert.');});});
+}
+async function autoBackup(force){
+  if(!K||set.autoBk===false)return false;
+  if(force!==true&&set.bkAuto&&Date.now()-set.bkAuto<7*864e5)return false;
+  try{await K.saveFile({name:'Fox-Browser-Sicherung-automatisch.json',mime:'application/json',text:exportData(),replace:true});set.bkAuto=Date.now();saveSet();return true;}catch(e){return false;}
 }
 document.addEventListener('change',function(e){
   if(e.target&&e.target.id==='bk_f'&&e.target.files&&e.target.files[0]){
     var r=new FileReader();r.onload=function(){$('#bk_t').value=String(r.result||'');toast('Datei geladen. Tippe auf „Einlesen“.');};r.onerror=function(){toast('Die Datei lässt sich nicht lesen.');};r.readAsText(e.target.files[0]);
   }
 });
+document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target&&e.target.id==='src_q'){srcQ=e.target.value;srcFind(srcQ===e.target._last?1:null);e.target._last=srcQ;}});
 document.addEventListener('input',function(e){
   var el=e.target;if(!el)return;
   if(el.id==='bm_q'){bmQ=el.value;bmSheet(true);}
   else if(el.id==='hist_q'){histQ=el.value;histSheet(true);}
+  else if(el.id==='tab_q'){tabQ=el.value;renderTabs(true);}
+  else if(el.id==='src_q'){clearTimeout(el._t);el._t=setTimeout(function(){srcQ=el.value;srcFind(null);},300);}
   else if(el.classList&&el.classList.contains('dt')&&dial){var k=+el.dataset.i;if(dial[k]){dial[k].title=el.value.slice(0,40);clearTimeout(el._t);el._t=setTimeout(saveDial,400);}}
 });
 document.addEventListener('change',function(e){
@@ -1121,7 +1392,8 @@ function hitSheet(){
   var h=hit;if(!h)return;
   var rows='';
   if(h.link)rows+='<button class="srow" data-act="hnew">'+ic('tab')+'<b>In neuem Tab öffnen</b></button><button class="srow" data-act="hinc">'+ic('mask')+'<b>In Inkognito-Tab öffnen</b></button><button class="srow" data-act="hfox">'+ic('down')+'<b>Mit Fox Loader laden</b></button><button class="srow" data-act="hcopy">'+ic('copy')+'<b>Link kopieren</b></button><button class="srow" data-act="hshare">'+ic('share')+'<b>Link teilen</b></button>';
-  if(h.img)rows+='<button class="srow" data-act="himg">'+ic('img')+'<b>Bild speichern</b></button><button class="srow" data-act="himgnew">'+ic('tab')+'<b>Bild in neuem Tab öffnen</b></button>';
+  if(h.img)rows+='<button class="srow" data-act="himg">'+ic('img')+'<b>Bild speichern</b></button><button class="srow" data-act="himgnew">'+ic('tab')+'<b>Bild in neuem Tab öffnen</b></button>'+
+    (/^https?:/i.test(h.img)?'<button class="srow" data-act="himgsearch">'+ic('search')+'<b>Bild mit Google suchen</b></button>':'');
   openSheet('<h3>'+esc(hostOf(h.link||h.img))+'</h3><small class="hint" style="word-break:break-all">'+esc((h.link||h.img).slice(0,160))+'</small>'+rows);
 }
 
@@ -1168,7 +1440,7 @@ async function doUpdate(){
 }
 
 /* ================= Suche auf der Seite ================= */
-function openFind(){findOpen=true;$('#findbar').hidden=false;$('#findq').value='';$('#findn').textContent='';closeSheet();setTimeout(function(){$('#findq').focus();},60);}
+function openFind(){closeMedia();findOpen=true;$('#findbar').hidden=false;$('#findq').value='';$('#findn').textContent='';closeSheet();setTimeout(function(){$('#findq').focus();},60);}
 function closeFind(){if(!findOpen)return;findOpen=false;$('#findbar').hidden=true;$('#findq').blur();if(K&&T&&T.nid)K.find({id:T.nid,q:''});}
 $('#findq').addEventListener('input',function(e){if(K&&T&&T.nid)K.find({id:T.nid,q:e.target.value});if(!e.target.value)$('#findn').textContent='';});
 $('#findq').addEventListener('keydown',function(e){if(e.key==='Enter'&&K&&T&&T.nid)K.findNext({id:T.nid,forward:true});});
@@ -1242,7 +1514,7 @@ document.addEventListener('click',async function(e){
     case 'newinc':closeSheetNoSync();await openTab('',{incognito:true});break;
     case 'tabs':
       if(tabsOpen){tabsOpen=false;renderAll();await syncNative();break;}
-      closeFind();closeSheetNoSync();tabsView=T&&T.incognito?'inc':'norm';tabsOpen=true;urlEl.blur();
+      closeFind();closeMedia();closeSheetNoSync();tabsView=T&&T.incognito?'inc':'norm';tabsOpen=true;tabQ='';urlEl.blur();
       await syncNative();renderTabs();updatePages();break;
     case 'tabsview':tabsView=b.dataset.k;renderTabs();break;
     case 'tabsel':{var t=tabs.filter(function(x){return x.id===i;})[0];await selectTab(t);break;}
@@ -1319,8 +1591,8 @@ document.addEventListener('click',async function(e){
     case 'dlshare':{var d2=dls[i];if(d2&&K)K.dlShare({dl:d2.dl||0,uri:d2.uri||'',mime:d2.mime||''}).catch(function(){toast('Datei nicht mehr da.');});break;}
     case 'dldel':{var d3=dls[i];if(!d3)break;if(K){try{await K.dlDelete({dl:d3.dl||0,uri:d3.uri||''});}catch(e){}}dls.splice(i,1);saveDls();dlSheet();toast('Gelöscht.');break;}
     case 'dlforget':{dls=dls.filter(function(x){return x.status==='running';});saveDls();dlSheet();break;}
-    case 'site':if(T&&!isBlank(T))siteSheet();break;
-    case 'sitezoom':{var so=siteDraft||{};so.zoom=Math.max(50,Math.min(200,(so.zoom||100)+(+b.dataset.k)));siteDraft=so;$('#sz').textContent=so.zoom+' %';break;}
+    case 'site':if(T&&!isBlank(T)){siteSheet();siteCookies();}break;
+    case 'sitezoom':{var so=siteDraft||{};so.zoom=Math.max(50,Math.min(200,(so.zoom||set.textZoom||100)+(+b.dataset.k)));siteDraft=so;$('#sz').textContent=so.zoom+' %';break;}
     case 'siteapply':{var sk2=siteKey(T.url);var nd=Object.assign({},siteDraft||sites[sk2]||{});['ab','ck','dk','desk','js','img'].forEach(function(k){var el=$('#ss_'+k);if(!el)return;var v=el.value;if(v==='')delete nd[k];else nd[k]=v==='1';});
       if(nd.zoom===100)delete nd.zoom;if(Object.keys(nd).length)sites[sk2]=nd;else delete sites[sk2];save('fk-sites',sites);await pushSites();closeSheet();if(T.nid)K.action({id:T.nid,name:'reload'});toast('Gespeichert für '+sk2+'.');break;}
     case 'sitereset':{delete sites[siteKey(T.url)];save('fk-sites',sites);await pushSites();closeSheet();if(T&&T.nid)K.action({id:T.nid,name:'reload'});toast('Seite nutzt wieder die normalen Einstellungen.');break;}
@@ -1351,8 +1623,8 @@ document.addEventListener('click',async function(e){
     case 'findclose':closeFind();break;
     case 'desk':if(T&&T.nid){T.desktop=!T.desktop;await K.setDesktop({id:T.nid,on:T.desktop});toast(T.desktop?'Desktop-Seite':'Mobile Seite');}closeSheet();break;
     case 'darkq':set.dark=!set.dark;saveSet();pushOpts();closeSheet();toast(set.dark?'Dunkle Webseiten an':'Dunkle Webseiten aus');break;
-    case 'share':if(K&&T)K.share({url:T.url,title:T.title});closeSheet();break;
-    case 'copyurl':if(K&&T)K.copy({text:T.url}).then(function(){toast('Link kopiert.');});closeSheet();break;
+    case 'share':if(K&&T)K.share({url:cleanU(T.url),title:T.title});closeSheet();break;
+    case 'copyurl':if(K&&T)K.copy({text:cleanU(T.url)}).then(function(){toast('Link kopiert.');});closeSheet();break;
     case 'settings':settingsSheet();break;
     case 'eng':set.engine=b.dataset.k;saveSet();settingsSheet();break;
     case 'theme':set.theme=b.dataset.k;saveSet();applyTheme();settingsSheet();break;
@@ -1400,9 +1672,43 @@ document.addEventListener('click',async function(e){
     case 'usdel':scripts.splice(i,1);save('fk-us',scripts);pushScripts();usSheet();break;
     case 'hnew':closeSheetNoSync();await openTab(hit.link,{from:T?T.id:0,incognito:T&&T.incognito});break;
     case 'hinc':closeSheetNoSync();await openTab(hit.link,{incognito:true});break;
-    case 'hcopy':K.copy({text:hit.link});toast('Link kopiert.');closeSheet();break;
-    case 'hshare':K.share({url:hit.link});closeSheet();break;
+    case 'hcopy':K.copy({text:cleanU(hit.link)});toast('Link kopiert.');closeSheet();break;
+    case 'hshare':K.share({url:cleanU(hit.link)});closeSheet();break;
     case 'himg':K.saveImage({url:hit.img});closeSheet();break;
+    case 'himgsearch':{var hi=hit&&hit.img;closeSheetNoSync();if(hi)await openTab('https://lens.google.com/uploadbyurl?url='+encodeURIComponent(hi));break;}
+    case 'tablayout':set.tabList=!set.tabList;saveSet();renderTabs();break;
+    case 'media':await openMedia();break;
+    case 'mclose':closeMedia();break;
+    case 'mplay':mediaRender(await mediaCall('toggle'));break;
+    case 'mrew':mediaRender(await mediaCall('seek',-10));break;
+    case 'mff':mediaRender(await mediaCall('seek',10));break;
+    case 'mrate':{var cr=(mState&&mState.rate)||1,ix=RATES.indexOf(Math.round(cr*100)/100);mediaRender(await mediaCall('rate',RATES[(ix+1)%RATES.length]));break;}
+    case 'autorl':if(T&&!isBlank(T))rlSheet();break;
+    case 'rlset':{var sec=+b.dataset.k||0;if(T){T.autoRl=sec;T.rlAt=Date.now()+sec*1000;}closeSheet();renderTop();toast(sec?'Lädt alle '+rlLabel(sec)+' neu, solange der Tab offen ist.':'Automatisches Neuladen aus.');break;}
+    case 'src':await srcSheet('orig');break;
+    case 'srcmode':await srcSheet(b.dataset.k);break;
+    case 'srcnext':srcFind(1);break;
+    case 'srcprev':srcFind(-1);break;
+    case 'srccopy':if(K){K.copy({text:srcText.slice(0,400000)});toast(srcText.length>400000?'Die ersten 400 KB kopiert. Für alles: Als Datei speichern.':'Quelltext kopiert.');}break;
+    case 'srcsave':{if(!K)break;try{var rs2=await K.saveFile({name:(hostOf(T&&T.url)||'seite')+'-quelltext.txt',mime:'text/plain',text:srcText});dls.unshift({name:rs2.name,mime:rs2.mime,uri:rs2.uri,size:rs2.size,status:'done',t:Date.now()});saveDls();toast('Gespeichert in „Download“: '+rs2.name,5000);}catch(x){toast('Speichern fehlgeschlagen: '+errText(x).slice(0,60));}break;}
+    case 'addrlist':addrSheet();break;
+    case 'addrnew':addrEdit(-1);break;
+    case 'addredit':addrEdit(i);break;
+    case 'addrdel':if(addrs[i]&&confirm('Diese Adresse löschen?')){addrs.splice(i,1);save('fk-addr',addrs);}addrSheet();break;
+    case 'addrsave':{var na={};ADDR_F.forEach(function(f){var el=$('#ad_'+f[0]);na[f[0]]=el?el.value.trim().slice(0,120):'';});
+      if(!na.first&&!na.last&&!na.street){toast('Bitte mindestens Name oder Straße eingeben.');break;}
+      if(i>=0&&addrs[i])addrs[i]=na;else addrs.push(na);save('fk-addr',addrs);addrSheet();toast('Adresse gespeichert.');break;}
+    case 'addrfill':{closeSheet();if(!T||isBlank(T))break;
+      if(!addrs.length){addrEdit(-1);toast('Lege zuerst deine Adresse an.');break;}
+      if(addrs.length===1){await addrFill(addrs[0]);break;}
+      openSheet('<h3>Welche Adresse?</h3>'+addrs.map(function(a,k){return '<div class="listrow"><button class="main" data-act="addrpick" data-i="'+k+'"><b>'+esc(a.label||((a.first||'')+' '+(a.last||'')).trim()||'Adresse')+'</b><small>'+esc([a.street,a.city].filter(Boolean).join(', '))+'</small></button></div>';}).join(''));break;}
+    case 'addrpick':closeSheet();if(addrs[i])await addrFill(addrs[i]);break;
+    case 'exitset':exitSheet();break;
+    case 'quit':{closeSheetNoSync();if(exitAny())await doExitClear();try{localStorage.setItem('fk-dirty','0');}catch(x){}if(K){if(!(set.exitClear||{}).tabs)saveTabs();quitting=true;K.quit();}break;}
+    case 'tzoom':{set.textZoom=Math.max(50,Math.min(200,(set.textZoom||100)+(+b.dataset.k)));saveSet();pushOpts();var tzv=$('#tzv');if(tzv)tzv.textContent=set.textZoom+' %';break;}
+    case 'pwcheck':await pwCheckSheet();break;
+    case 'siteclr':{if(!K||!T||!T.nid)break;var sh=hostOf(T.url);if(!confirm('Cookies und gespeicherte Daten von '+sh+' löschen? Du wirst dort abgemeldet.'))break;
+      try{var rc=await K.siteClear({id:T.nid});closeSheet();toast('Daten von '+sh+' gelöscht'+(rc&&rc.removed?' ('+rc.removed+' Cookies)':'')+'. Die Seite lädt neu.',4500);}catch(x){toast('Löschen ging nicht: '+errText(x).slice(0,60));}break;}
     case 'himgnew':closeSheetNoSync();await openTab(hit.img,{from:T?T.id:0,incognito:T&&T.incognito});break;
   }
 });
@@ -1419,11 +1725,12 @@ listen('scroll',function(e){
 listen('tab',function(e){
   var t=byN[e.id];if(!t)return;
   if(t===T&&e.progress<=10&&e.loading&&readerOpen&&e.url&&e.url!==readerUrl){readerOpen=false;stopSpeak();setTimeout(function(){renderAll();syncNative();},0);}
-  if(t===T&&e.progress<=10){showBars();if(pwState&&pwState.kind==='fill')pwBar(null);}
+  if(t===T&&e.progress<=10){showBars();closeMedia();if(pwState&&pwState.kind==='fill')pwBar(null);}
   if(e.url!=null&&e.url!=='')t.url=e.url;
   t.title=e.title||t.title;t.progress=e.progress;t.loading=!!e.loading;t.back=!!e.back;t.fwd=!!e.fwd;t.playing=!!e.playing;
   if(t===T)renderTop();
   if(!e.loading)saveTabs();
+  if(t===T&&!e.loading&&e.progress>=100&&t.url)setTimeout(function(){trOffer(t);},700);
 });
 listen('visit',function(e){
   var t=byN[e.id];if(!t||t.incognito)return;
@@ -1448,6 +1755,10 @@ listen('found',function(e){if(!findOpen)return;$('#findn').textContent=e.total?(
 listen('download',function(e){trackDl(e);toast(e.error?e.error:e.done?'Gespeichert in „Download“: '+e.done+(e.size?' ('+mb(e.size)+')':''):(e.blob?'Lade '+(e.name||'Datei')+' …':'Download gestartet: '+(e.name||'')),4500);});
 listen('note',function(e){toast(e.text||'');});
 listen('intent',function(e){
+  var md=e&&e.mode;
+  if(md==='newtab'){closeSheetNoSync();closeFind();openTab('');return;}
+  if(md==='incognito'){closeSheetNoSync();closeFind();openTab('',{incognito:true});return;}
+  if(md==='qr'){closeSheetNoSync();urlEl.blur();if(K)K.scanQr().then(function(q){if(q&&q.text)nav(q.text,true);}).catch(function(x){if(String(x&&x.message||x).indexOf('cancel')<0)toast('QR-Scanner nicht verfügbar (Google-Play-Dienste nötig).');});return;}
   var u=e&&e.url?String(e.url).trim():'';if(!u)return;
   if(e.mode==='translate'){nav('https://translate.google.com/?sl=auto&tl=de&op=translate&text='+encodeURIComponent(u.slice(0,4000)),true);return;}
   if(e.mode==='search'){nav(u.slice(0,400),true);return;}
@@ -1472,6 +1783,7 @@ listen('fullscreen',function(e){/* Vollbild-Video liegt komplett ueber der Oberf
 listen('back',async function(){
   if(sheetOpen){closeSheet();return;}
   if(findOpen){closeFind();return;}
+  if(mediaOpen){closeMedia();return;}
   if(editing){urlEl.blur();return;}
   if(readerOpen){readerOpen=false;stopSpeak();renderAll();await syncNative();return;}
   if(tabsOpen){tabsOpen=false;renderAll();await syncNative();return;}
@@ -1484,6 +1796,8 @@ listen('back',async function(){
 /* ================= Start ================= */
 (async function init(){
   applyTheme();applyBar();
+  if(exitAny()&&localStorage.getItem('fk-dirty')==='1'){try{await doExitClear();}catch(e){}}
+  try{localStorage.setItem('fk-dirty','1');}catch(e){}
   var saved=load('fk-tabs',null);
   if(saved&&saved.list&&saved.list.length){
     saved.list.forEach(function(s){var t=mkTab({url:s.url||'',title:s.title||'',desktop:!!s.desktop,group:s.group||''});t.id=s.id;uid=Math.max(uid,s.id+1);if(thumbs[s.id])t.thumb=thumbs[s.id];});
@@ -1498,6 +1812,7 @@ listen('back',async function(){
   setTimeout(function(){$('#splash').classList.add('hide');},900);
   if(isNative()&&set.autoUpd)setTimeout(function(){checkUpdate(false);},4000);
   if(K&&set.filters&&(!set.flTime||Date.now()-set.flTime>7*864e5))setTimeout(function(){loadFilters(!set.flTime);},9000);
+  if(K)setTimeout(autoBackup,15000);
 })();
 </script>
 </body>

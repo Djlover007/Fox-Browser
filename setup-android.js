@@ -23,7 +23,7 @@ const pkg = (fs.readFileSync(generated, 'utf8').match(/^\s*package\s+([\w.]+)\s*
 if (!pkg) fail('Paketname nicht lesbar');
 console.log('Android-Paket: ' + pkg);
 
-for (const f of ['MainActivity.java', 'KiwiPlugin.java', 'UpdatePlugin.java', 'FoxFilters.java']) {
+for (const f of ['MainActivity.java', 'KiwiPlugin.java', 'UpdatePlugin.java', 'FoxFilters.java', 'FoxMediaService.java']) {
   const src = fs.readFileSync(f, 'utf8').replace(/^\s*package\s+[\w.]+\s*;/m, 'package ' + pkg + ';');
   fs.writeFileSync(path.join(dir, f), src);
   console.log('kopiert: ' + f);
@@ -43,7 +43,11 @@ const perms = [
   '<uses-feature android:name="android.hardware.camera" android:required="false" />',
   '<uses-feature android:name="android.hardware.location.gps" android:required="false" />',
   '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
-  '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />'
+  '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
+  '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+  '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />',
+  '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+  '<uses-permission android:name="android.permission.WAKE_LOCK" />'
 ];
 const missing = perms.filter(p => !xml.includes(p.match(/android:name="([^"]+)"/)[1]));
 if (missing.length) xml = xml.replace('</manifest>', missing.map(p => '    ' + p + '\n').join('') + '</manifest>');
@@ -124,6 +128,12 @@ if (!xml.includes('foxupdate')) {
     '        <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/fox_paths" />\n' +
     '    </provider>\n    </application>');
   console.log('Dateifreigabe eingetragen');
+}
+// Hintergrund-Wiedergabe (Musik/Video laeuft weiter, Steuerung in der Benachrichtigung)
+if (!xml.includes('FoxMediaService')) {
+  xml = xml.replace('</application>',
+    '    <service android:name=".FoxMediaService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>');
+  console.log('Wiedergabe-Dienst eingetragen');
 }
 if (!xml.includes('usesCleartextTraffic')) xml = xml.replace('<application', '<application\n        android:usesCleartextTraffic="true"');
 if (!xml.includes('requestLegacyExternalStorage')) xml = xml.replace('<application', '<application\n        android:requestLegacyExternalStorage="true"');
