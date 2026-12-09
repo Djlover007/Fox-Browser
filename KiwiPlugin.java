@@ -211,6 +211,8 @@ public class KiwiPlugin extends Plugin {
         String title = "";
         int progress;
         String mobileUa;
+        String origUa;
+        volatile boolean compat;
     }
 
     private FrameLayout box;
@@ -933,9 +935,34 @@ public class KiwiPlugin extends Plugin {
         }
     }
 
-    private Map<String, String> extraHeaders() {
+    // Kompatibel-Modus: gilt fuer die Seite und alle ihre Unterseiten (z. B. ticketmaster.com auch fuer auth.ticketmaster.com)
+    private boolean compatFor(String url) {
+        if (url == null || !url.startsWith("http")) return false;
+        String h = pwHost(url);
+        JSONObject all = sites;
+        while (!h.isEmpty()) {
+            JSONObject o = all.optJSONObject(h);
+            if (o != null && o.optBoolean("cm", false)) return true;
+            int i = h.indexOf('.');
+            if (i < 0 || h.indexOf('.', i + 1) < 0) return false;
+            h = h.substring(i + 1);
+        }
+        return false;
+    }
+
+    // Vor dem Laden: passende Kennung setzen, dann die Zusatz-Kopfzeilen fuer diese Adresse
+    private Map<String, String> prepLoad(Tab t, String url) {
+        boolean cm = compatFor(url);
+        if (cm != t.compat) {
+            t.compat = cm;
+            applyUa(t);
+        }
+        return extraHeaders(url);
+    }
+
+    private Map<String, String> extraHeaders(String url) {
         Map<String, String> m = new HashMap<>();
-        if (gpc) {
+        if (gpc && !compatFor(url)) {
             m.put("Sec-GPC", "1");
             m.put("DNT", "1");
         }
@@ -1321,7 +1348,7 @@ public class KiwiPlugin extends Plugin {
 
     private void applyUa(Tab t) {
         WebSettings s = t.wv.getSettings();
-        s.setUserAgentString(t.desktop ? desktopUa(t.mobileUa) : t.mobileUa);
+        s.setUserAgentString(t.desktop ? desktopUa(t.mobileUa) : (t.compat && t.origUa != null ? t.origUa : t.mobileUa));
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(t.desktop);
     }
@@ -1432,12 +1459,17 @@ public class KiwiPlugin extends Plugin {
     // Laeuft vor der Seite: Blob-Links nicht zu frueh freigeben, Dateinamen merken, Werbeflaechen und Cookie-Banner ausblenden.
     private String startScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append("(function(){if(window.__foxStart)return;window.__foxStart=1;");
+        sb.append("(function(){var SITES=").append(sites.toString()).append(";");
+        // Kompatibel-Modus: an dieser Seite (und in ihren Rahmen) nichts veraendern
+        sb.append("function cmp(h){h=String(h||'').toLowerCase().replace(/^(www|m)\\./,'');while(h){var o=SITES[h];if(o&&o.cm)return true;var i=h.indexOf('.');if(i<0||h.indexOf('.',i+1)<0)return false;h=h.slice(i+1)}return false}");
+        sb.append("var ht='';try{ht=window.top.location.hostname}catch(e){try{var ao=location.ancestorOrigins;if(ao&&ao.length)ht=new URL(ao[ao.length-1]).hostname}catch(x){}}");
+        sb.append("if(cmp(ht)||cmp(location.hostname))return;");
+        sb.append("if(window.__foxStart)return;window.__foxStart=1;");
         sb.append("try{var R=URL.revokeObjectURL;URL.revokeObjectURL=function(u){setTimeout(function(){try{R.call(URL,u)}catch(e){}},120000)};}catch(e){}");
         sb.append("try{var C=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){try{if(this.download)window.__foxDlName=this.download}catch(e){}return C.apply(this,arguments)};}catch(e){}");
         sb.append("document.addEventListener('click',function(e){try{var a=e.target.closest&&e.target.closest('a[download]');if(a)window.__foxDlName=a.getAttribute('download')||''}catch(x){}},true);");
         // Werbeflaechen und Cookie-Banner: globale Einstellung, pro Seite ueberschreibbar
-        sb.append("var SITES=").append(sites.toString()).append(",GAB=").append(adblock && cosmetic).append(",GCK=").append(cookies).append(";");
+        sb.append("var GAB=").append(adblock && cosmetic).append(",GCK=").append(cookies).append(";");
         sb.append("var hs='';try{hs=window.top.location.hostname}catch(e){hs=location.hostname}hs=String(hs).toLowerCase().replace(/^(www|m)\\./,'');");
         sb.append("var so=SITES[hs]||{},useA=so.ab!=null?so.ab:GAB,useC=so.ck!=null?so.ck:GCK;");
         sb.append("var ADS=").append(JSONObject.quote(COSMETIC_ADS)).append(",CK=").append(JSONObject.quote(COSMETIC_COOKIES)).append(";");
@@ -1496,21 +1528,24 @@ public class KiwiPlugin extends Plugin {
             // kaputtes Skript: weglassen
         }
         // Medien: melden, ob Video/Musik laeuft (Bild-im-Bild, Hintergrund-Wiedergabe), Steuerung fuer Leiste und Benachrichtigung
-        sb.append("try{var MS=new Set(),MH={},sV=false,sM=false;");
-        sb.append("try{var msn=navigator.mediaSession;if(msn&&msn.setActionHandler){var SAH=msn.setActionHandler.bind(msn);msn.setActionHandler=function(n,f){try{MH[n]=f}catch(e){}return SAH(n,f)}}}catch(e){}");
+        sb.append("var bgOn=function(){};");
+        sb.append("try{var MS=new Set(),MH={},sV=false,sM=false,msD=false;");
+        // Medientasten-Haken erst, wenn die Seite wirklich Ton oder Video laedt
+        sb.append("function msInit(){if(msD)return;msD=true;try{var msn=navigator.mediaSession;if(msn&&msn.setActionHandler){var SAH=msn.setActionHandler.bind(msn);msn.setActionHandler=function(n,f){try{MH[n]=f}catch(e){}return SAH(n,f)}}}catch(e){}}");
+        sb.append("document.addEventListener('loadstart',msInit,true);");
         sb.append("function mlist(){var a=[].slice.call(document.querySelectorAll('video,audio'));MS.forEach(function(m){if(a.indexOf(m)<0)a.push(m)});return a}");
         sb.append("function snd(m){return !m.paused&&!m.ended&&!m.muted&&m.volume>0}");
         sb.append("function mpick(){var a=mlist();for(var i=0;i<a.length;i++)if(snd(a[i]))return a[i];for(i=0;i<a.length;i++)if(!a[i].paused&&!a[i].ended)return a[i];");
         sb.append("if(window.__foxLast&&a.indexOf(window.__foxLast)>=0)return window.__foxLast;");
         sb.append("var b=null,bs=-1;a.forEach(function(m){var r=m.getBoundingClientRect?m.getBoundingClientRect():{width:0,height:0};var s=r.width*r.height+(m.currentSrc?1:0);if((m.currentSrc||m.src)&&s>bs){bs=s;b=m}});return b}");
-        sb.append("function mrep(e){try{if(e&&e.type==='playing'&&window.__foxRate&&e.target&&e.target.playbackRate!==window.__foxRate)e.target.playbackRate=window.__foxRate;");
+        sb.append("function mrep(e){try{msInit();if(e&&e.type==='playing'&&window.__foxRate&&e.target&&e.target.playbackRate!==window.__foxRate)e.target.playbackRate=window.__foxRate;");
         sb.append("if(typeof FoxMedia==='undefined')return;var a=mlist(),p=null,v=false;a.forEach(function(m){if(snd(m)){if(!p)p=m;if(m.tagName==='VIDEO')v=true}});");
-        sb.append("if(p)window.__foxLast=p;var q=p||window.__foxLast;if(v||sV){FoxMedia.state(v);sV=v}");
+        sb.append("if(p){window.__foxLast=p;bgOn()}var q=p||window.__foxLast;if(v||sV){FoxMedia.state(v);sV=v}");
         sb.append("if(p||sM){var md=null;try{md=navigator.mediaSession&&navigator.mediaSession.metadata}catch(x){}var art='';try{if(md&&md.artwork&&md.artwork.length)art=String(md.artwork[md.artwork.length-1].src||'')}catch(x){}");
         sb.append("FoxMedia.media(!!p,md?String(md.title||''):'',md?String(md.artist||''):'',art,q?+q.currentTime||0:0,q?+q.duration||0:0,q?+q.playbackRate||1:1,!!MH.nexttrack,!!MH.previoustrack);sM=!!p}}catch(x){}}");
         sb.append("var MEV=['play','playing','pause','ended','ratechange','seeked','volumechange','emptied','durationchange'];");
         sb.append("MEV.forEach(function(n){document.addEventListener(n,mrep,true)});");
-        sb.append("var HP=HTMLMediaElement.prototype,PL=HP.play;HP.play=function(){try{if(!this.isConnected&&!MS.has(this)){if(MS.size>20)MS.delete(MS.values().next().value);MS.add(this);var me=this;MEV.forEach(function(n){me.addEventListener(n,mrep)})}}catch(e){}return PL.apply(this,arguments)};");
+        sb.append("var HP=HTMLMediaElement.prototype,PL=HP.play;HP.play=function(){try{msInit();if(!this.isConnected&&!MS.has(this)){if(MS.size>20)MS.delete(MS.values().next().value);MS.add(this);var me=this;MEV.forEach(function(n){me.addEventListener(n,mrep)})}}catch(e){}return PL.apply(this,arguments)};");
         sb.append("window.__foxMedia=function(c,v){try{if(c==='next'||c==='prev'){var hn=MH[c==='next'?'nexttrack':'previoustrack'];if(hn){hn({action:c==='next'?'nexttrack':'previoustrack'});return 'ok'}}");
         sb.append("var m=mpick();if(!m)return JSON.stringify({has:false});");
         sb.append("if(c==='play'){if(MH.play&&m.paused)MH.play({action:'play'});else{var pp=m.play();if(pp&&pp.catch)pp.catch(function(){})}}");
@@ -1522,14 +1557,14 @@ public class KiwiPlugin extends Plugin {
         sb.append("return JSON.stringify({has:true,playing:!m.paused&&!m.ended,rate:m.playbackRate,t:m.currentTime||0,d:isFinite(m.duration)?m.duration:0,video:m.tagName==='VIDEO',muted:m.muted})}catch(e){return JSON.stringify({err:String(e)})}}}catch(e){}");
         // Hintergrund-Wiedergabe: Seite gilt immer als sichtbar, damit sie beim Verlassen der App nicht anhaelt
         if (bgPlay) {
+            sb.append("var bgD=false;bgOn=function(){if(bgD)return;bgD=true;");
             sb.append("try{['hidden','webkitHidden'].forEach(function(k){Object.defineProperty(document,k,{get:function(){return false},configurable:true})});");
             sb.append("['visibilityState','webkitVisibilityState'].forEach(function(k){Object.defineProperty(document,k,{get:function(){return 'visible'},configurable:true})});");
-            sb.append("['visibilitychange','webkitvisibilitychange'].forEach(function(n){window.addEventListener(n,function(e){e.stopImmediatePropagation()},true)})}catch(e){}");
+            sb.append("['visibilitychange','webkitvisibilitychange'].forEach(function(n){window.addEventListener(n,function(e){e.stopImmediatePropagation()},true)})}catch(e){}};");
         }
         // Datenschutz-Signal (Global Privacy Control / Do Not Track)
         if (gpc) {
             sb.append("try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:function(){return true},configurable:true,enumerable:true})}catch(e){}");
-            sb.append("try{Object.defineProperty(Navigator.prototype,'doNotTrack',{get:function(){return '1'},configurable:true,enumerable:true})}catch(e){}");
         }
         // Zoom auch dort erlauben, wo die Seite ihn sperrt
         if (forceZoom) {
@@ -2074,7 +2109,8 @@ public class KiwiPlugin extends Plugin {
         s.setAllowContentAccess(false);
         s.setGeolocationEnabled(true);
         if (incognito) s.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        t.mobileUa = chromeUa(s.getUserAgentString());
+        t.origUa = s.getUserAgentString();
+        t.mobileUa = chromeUa(t.origUa);
         applyUa(t);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
@@ -2094,14 +2130,14 @@ public class KiwiPlugin extends Plugin {
                     v.loadUrl("http://" + rest);
                     return true;
                 }
-                if (clean && r.isForMainFrame() && (sc.equals("http") || sc.equals("https")) && u.indexOf('?') > 0) {
+                if (clean && r.isForMainFrame() && (sc.equals("http") || sc.equals("https")) && u.indexOf('?') > 0 && !t.compat && !compatFor(u)) {
                     String cu = cleanUrl(u);
                     if (!cu.equals(u)) {
                         long now = System.currentTimeMillis();
                         if (!(cu.equals(t.lastClean) && now - t.lastCleanAt < 6000)) {
                             t.lastClean = cu;
                             t.lastCleanAt = now;
-                            v.loadUrl(cu, extraHeaders());
+                            v.loadUrl(cu, extraHeaders(cu));
                             return true;
                         }
                     }
@@ -2113,7 +2149,7 @@ public class KiwiPlugin extends Plugin {
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                if (r.isForMainFrame() || !siteFlag(t.url, "ab", adblock)) return null;
+                if (r.isForMainFrame() || t.compat || !siteFlag(t.url, "ab", adblock)) return null;
                 String host = r.getUrl().getHost();
                 if (isBlocked(host)) return emptyResponse();
                 FoxFilters ff = filters;
@@ -2141,8 +2177,21 @@ public class KiwiPlugin extends Plugin {
                     if (h != null && !httpOk.contains(h) && !isLocalHost(h)) {
                         v.stopLoading();
                         t.upgrade = h;
-                        v.loadUrl("https://" + url.substring(7), extraHeaders());
+                        String hu = "https://" + url.substring(7);
+                        v.loadUrl(hu, prepLoad(t, hu));
                         return;
+                    }
+                }
+                if (url != null && url.startsWith("http")) {
+                    boolean cm = compatFor(url);
+                    if (cm != t.compat) {
+                        t.compat = cm;
+                        applyUa(t);
+                        if (!t.desktop) {
+                            v.stopLoading();
+                            v.loadUrl(url, extraHeaders(url));
+                            return;
+                        }
                     }
                 }
                 JSONObject so = siteOf(url);
@@ -2176,6 +2225,7 @@ public class KiwiPlugin extends Plugin {
             @Override
             public void onPageCommitVisible(WebView v, String url) {
                 if (t.startScript == null) v.evaluateJavascript(startScript(), null);
+                if (t.compat) return;
                 boolean dk = siteFlag(url, "dk", dark);
                 if (dk || dark) injectDark(v, dk);
                 injectFilterCss(v, url);
@@ -2189,10 +2239,12 @@ public class KiwiPlugin extends Plugin {
                     t.url = url;
                     t.upgrade = null;
                 }
-                boolean dk = siteFlag(url, "dk", dark);
-                if (dk || dark) injectDark(v, dk);
-                if (!t.error) injectFilterCss(v, url);
-                if (!t.error && url != null && url.startsWith("http")) runScripts(v, url);
+                if (!t.compat) {
+                    boolean dk = siteFlag(url, "dk", dark);
+                    if (dk || dark) injectDark(v, dk);
+                    if (!t.error) injectFilterCss(v, url);
+                    if (!t.error && url != null && url.startsWith("http")) runScripts(v, url);
+                }
                 if (!t.error && t.id == curId && !pwFor(pwHost(url)).isEmpty()) {
                     v.evaluateJavascript("!!document.querySelector('input[type=password]')", r -> {
                         if ("true".equals(r)) pwAvail(t);
@@ -2648,7 +2700,7 @@ public class KiwiPlugin extends Plugin {
                 boolean restored = !inc && restore != null && !restore.isEmpty() && restoreFrom(t, restore);
                 if (!restored && url != null && !url.isEmpty()) {
                     t.url = url;
-                    t.wv.loadUrl(url, extraHeaders());
+                    t.wv.loadUrl(url, prepLoad(t, url));
                 } else if (restored) {
                     t.url = url == null ? "" : url;
                 }
@@ -2712,7 +2764,7 @@ public class KiwiPlugin extends Plugin {
                     t.wv.getSettings().setAllowFileAccess(true);
                 }
                 t.url = url;
-                t.wv.loadUrl(url, extraHeaders());
+                t.wv.loadUrl(url, prepLoad(t, url));
             }
             call.resolve();
         });

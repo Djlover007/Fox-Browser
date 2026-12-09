@@ -843,7 +843,7 @@ function pushOpts(){if(K)K.setOptions({adblock:set.adblock,dark:set.dark,cosmeti
 /* Tracking-Anhänge aus Links */
 var TRACK_RE=/^(utm_.*|hsa_.*|mtm_.*|fbclid|gclid|gclsrc|dclid|gbraid|wbraid|msclkid|yclid|twclid|ttclid|igshid|igsh|mc_cid|mc_eid|_hsenc|_hsmi|__hssc|__hstc|__hsfp|hsctatracking|mkt_tok|oly_anon_id|oly_enc_id|vero_id|vero_conv|wickedid|li_fat_id|srsltid|_ga|_gl|ref_src|guce_referrer|guce_referrer_sig|_branch_match_id|_branch_referrer|s_kwcid|ef_id|epik|rb_clickid|pk_campaign|pk_kwd|pk_keyword|pk_source|pk_medium|pk_content|pk_cid)$/i;
 function cleanU(u){
-  u=String(u||'');if(set.clean===false||!/^https?:\/\/[^?#]*\?/i.test(u))return u;
+  u=String(u||'');if(set.clean===false||!/^https?:\/\/[^?#]*\?/i.test(u)||compatKey(hostOf(u)))return u;
   try{var q=u.indexOf('?'),h=u.indexOf('#',q),base=u.slice(0,q),qs=h<0?u.slice(q+1):u.slice(q+1,h),fr=h<0?'':u.slice(h);
     var si=/(^|\.)youtube\.com$|^youtu\.be$|(^|\.)spotify\.com$/.test(hostOf(u)),ch=false;
     var keep=qs.split('&').filter(function(p){var k=p.split('=')[0].toLowerCase();if(TRACK_RE.test(k)||(si&&k==='si')){ch=true;return false;}return p!=='';});
@@ -1049,17 +1049,45 @@ function usEdit(i){
 /* Seiten-Einstellungen */
 var siteDraft=null;
 function siteKey(u){try{return new URL(u).hostname.toLowerCase().replace(/^(www|m)\./,'');}catch(e){return '';}}
+/* Kompatibel-Modus: gilt für die ganze Seite samt Unterseiten (ticketmaster.com auch für auth.ticketmaster.com) */
+function baseDom(h){h=String(h||'').toLowerCase().replace(/^(www|m)\./,'');var p=h.split('.');if(p.length<=2||/^\d+$/.test(p[p.length-1]))return h;
+  var n=p[p.length-1].length===2&&/^(co|com|org|net|ac|gov|edu|or|ne|gv)$/.test(p[p.length-2])?3:2;return p.slice(-n).join('.');}
+function compatKey(h){h=String(h||'').toLowerCase().replace(/^(www|m)\./,'');while(h){var o=sites[h];if(o&&o.cm)return h;var i=h.indexOf('.');if(i<0||h.indexOf('.',i+1)<0)return '';h=h.slice(i+1);}return '';}
+async function setCompat(u,on){
+  var h=siteKey(u);if(!h)return;var b=baseDom(h);
+  if(on){var o=Object.assign({},sites[b]||{});o.cm=true;sites[b]=o;}
+  else{var x=h;while(x){if(sites[x]&&sites[x].cm){var o2=Object.assign({},sites[x]);delete o2.cm;if(Object.keys(o2).length)sites[x]=o2;else delete sites[x];}var i=x.indexOf('.');if(i<0||x.indexOf('.',i+1)<0)break;x=x.slice(i+1);}}
+  save('fk-sites',sites);await pushSites();closeSheet();if(T&&T.nid)K.action({id:T.nid,name:'reload'});
+  toast(on?'Kompatibel-Modus an für '+b+'. Die Seite lädt neu.':'Kompatibel-Modus aus. Die Seite lädt neu.',4000);
+}
+/* Seite hält Fox für einen Bot: Kompatibel-Modus anbieten */
+var BLOCK_JS="(function(){try{if(document.getElementsByTagName('*').length>900)return 0;var t=((document.title||'')+' '+(document.body?document.body.innerText.slice(0,4000):'')).toLowerCase();"+
+  "return /browsing activity has been paused|unusual (behavior|behaviour|activity|traffic)|pardon our interruption|verify (that )?you are (a )?human|are you a (robot|human)|ungewöhnliche aktivität|access denied|zugriff verweigert|request unsuccessful|automated (access|requests|queries|traffic)|you have been blocked|sie wurden blockiert|press (&|and) hold/.test(t)?1:0}catch(e){return 0}})()";
+var blockSess={};
+async function blockCheck(t){
+  if(!K||t!==T||!t.nid||!/^https?:/.test(t.url)||t.bcU===t.url)return;t.bcU=t.url;
+  var h=siteKey(t.url);if(!h||blockSess[h])return;
+  try{var r=await K.evalJs({id:t.nid,code:BLOCK_JS});if(String(JSON.parse((r&&r.value)||'0'))!=='1'||t!==T||sheetOpen||tabsOpen)return;
+    blockSess[h]=1;
+    if(compatKey(h))toast('Die Seite sperrt Fox auch im Kompatibel-Modus. Warte etwas, wechsle zwischen WLAN und mobilen Daten oder nimm Chrome.',7000);
+    else toastAct('Die Seite hält Fox vielleicht für einen Bot.','Kompatibel-Modus',function(){return setCompat(T.url,true);},9000);
+  }catch(e){}
+}
 function pushSites(){if(K)return K.setSites({json:JSON.stringify(sites)}).catch(function(){});}
 function siteSheet(){
   var k=siteKey(T.url),o=sites[k]||{};siteDraft=Object.assign({},o);
   function sel(id,label,v,gl){return '<div class="srow line"><div><b>'+label+'</b><small>Allgemein: '+(gl?'an':'aus')+'</small></div><select id="ss_'+id+'" aria-label="'+label+'"><option value=""'+(v==null?' selected':'')+'>Standard</option><option value="1"'+(v===true?' selected':'')+'>An</option><option value="0"'+(v===false?' selected':'')+'>Aus</option></select></div>';}
-  openSheet('<h3>'+esc(k)+'</h3><p class="hint">Gilt nur für diese Seite. „Standard“ nimmt die allgemeine Einstellung.</p>'+
+  var cmk=compatKey(k);
+  openSheet('<h3>'+esc(k)+'</h3>'+
+    '<div class="srow line"><div><b>Kompatibel-Modus</b><small>'+(cmk?'An für '+esc(cmk)+' samt Unterseiten. ':'')+'Für Seiten, die Fox für einen Bot halten oder nicht richtig gehen: kein Werbeblocker, Fox verändert an der Seite nichts und meldet sich als normaler eingebauter Android-Browser. Passwörter speichern, Video-Steuerung und Dunkelmodus gehen dort nicht.</small></div><input type="checkbox" class="sw" id="ss_cm"'+(cmk?' checked':'')+' aria-label="Kompatibel-Modus"></div>'+
+    '<p class="hint">Die Einstellungen darunter gelten nur für diese Seite. „Standard“ nimmt die allgemeine Einstellung.</p>'+
     sel('ab','Werbeblocker',o.ab,set.adblock)+sel('ck','Cookie-Banner ausblenden',o.ck,set.cookies)+sel('dk','Dunkle Seite',o.dk,set.dark)+sel('desk','Desktop-Seite',o.desk,set.desktop)+sel('js','JavaScript',o.js,true)+sel('img','Bilder laden',o.img,true)+
     '<div class="srow zrow"><b>Textgröße</b><button class="btn sm" data-act="sitezoom" data-k="-10">A−</button><span id="sz">'+(o.zoom||set.textZoom||100)+' %</span><button class="btn sm" data-act="sitezoom" data-k="10">A+</button></div>'+
     '<button class="btn pri wide" data-act="siteapply">Übernehmen und neu laden</button>'+
     (K&&T&&T.nid&&/^https?:/.test(T.url)?'<div class="srow"><b>Cookies und Website-Daten</b><small id="sckc">Wird gelesen …</small><button class="btn wide" data-act="siteclr">'+ic('trash')+' Für diese Seite löschen</button></div>':'')+
     (sites[k]?'<button class="btn wide" data-act="sitereset">Zurücksetzen</button>':'')+
     (Object.keys(sites).length?'<button class="btn wide" data-act="sitelist">Alle Seiten mit eigenen Einstellungen ('+Object.keys(sites).length+')</button>':''));
+  var cme=$('#ss_cm');if(cme)cme.addEventListener('change',function(e){setCompat(T.url,e.target.checked);});
 }
 function siteCookies(){
   if(!K||!T||!T.nid)return;
@@ -1068,7 +1096,7 @@ function siteCookies(){
 }
 function siteListSheet(){
   var ks=Object.keys(sites).sort();
-  function d(o){var a=[];if('ab' in o)a.push('Werbeblocker '+(o.ab?'an':'aus'));if('ck' in o)a.push('Cookie-Banner '+(o.ck?'weg':'zeigen'));if('dk' in o)a.push('Dunkel '+(o.dk?'an':'aus'));if('desk' in o)a.push(o.desk?'Desktop':'Mobil');if('js' in o)a.push('JavaScript '+(o.js?'an':'aus'));if('img' in o)a.push('Bilder '+(o.img?'an':'aus'));if(o.zoom)a.push('Text '+o.zoom+' %');return a.join(' · ');}
+  function d(o){var a=[];if(o.cm)a.push('Kompatibel-Modus');if('ab' in o)a.push('Werbeblocker '+(o.ab?'an':'aus'));if('ck' in o)a.push('Cookie-Banner '+(o.ck?'weg':'zeigen'));if('dk' in o)a.push('Dunkel '+(o.dk?'an':'aus'));if('desk' in o)a.push(o.desk?'Desktop':'Mobil');if('js' in o)a.push('JavaScript '+(o.js?'an':'aus'));if('img' in o)a.push('Bilder '+(o.img?'an':'aus'));if(o.zoom)a.push('Text '+o.zoom+' %');return a.join(' · ');}
   openSheet('<h3>Seiten-Einstellungen</h3>'+(ks.length?ks.map(function(k,i){return '<div class="listrow"><span class="main"><b>'+esc(k)+'</b><small>'+esc(d(sites[k]))+'</small></span><button class="ib" data-act="sitedel" data-i="'+i+'" aria-label="Löschen">'+ic('trash')+'</button></div>';}).join(''):'<p class="hint">Keine Seite hat eigene Einstellungen.</p>'));
 }
 
@@ -1730,7 +1758,7 @@ listen('tab',function(e){
   t.title=e.title||t.title;t.progress=e.progress;t.loading=!!e.loading;t.back=!!e.back;t.fwd=!!e.fwd;t.playing=!!e.playing;
   if(t===T)renderTop();
   if(!e.loading)saveTabs();
-  if(t===T&&!e.loading&&e.progress>=100&&t.url)setTimeout(function(){trOffer(t);},700);
+  if(t===T&&!e.loading&&e.progress>=100&&t.url){setTimeout(function(){trOffer(t);},700);setTimeout(function(){blockCheck(t);},1500);}
 });
 listen('visit',function(e){
   var t=byN[e.id];if(!t||t.incognito)return;
