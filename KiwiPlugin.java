@@ -1457,8 +1457,47 @@ public class KiwiPlugin extends Plugin {
     }
 
     // Laeuft vor der Seite: Blob-Links nicht zu frueh freigeben, Dateinamen merken, Werbeflaechen und Cookie-Banner ausblenden.
-    private String startScript() {
+    // Desktop-Seite: wie bei Chrome eine breite Seite (1024 px) statt Handy-Breite, sonst zeigen
+    // die meisten modernen Seiten trotz Desktop-Kennung ihr Handy-Layout
+    static final String DESK_JS =
+        "(function(){try{if(window.top!==window||window.__foxDesk)return;window.__foxDesk=1;var W='width=1024';"
+        + "function fix(m){try{if(m.getAttribute('content')!==W)m.setAttribute('content',W)}catch(e){}}"
+        + "function all(){[].forEach.call(document.querySelectorAll('meta[name=viewport]'),fix)}"
+        + "var mo=new MutationObserver(function(l){for(var i=0;i<l.length;i++){var r=l[i];if(r.type==='attributes'){if(r.target.nodeName==='META'&&String(r.target.name).toLowerCase()==='viewport')fix(r.target)}"
+        + "else{for(var j=0;j<r.addedNodes.length;j++){var n=r.addedNodes[j];if(n.nodeName==='META'&&String(n.name).toLowerCase()==='viewport')fix(n);"
+        + "else if(n.querySelectorAll)[].forEach.call(n.querySelectorAll('meta[name=viewport]'),fix)}}}});"
+        + "mo.observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['content']});"
+        + "document.addEventListener('DOMContentLoaded',all);all();"
+        + "addEventListener('load',function(){all();setTimeout(function(){all();mo.disconnect()},8000)})}catch(e){}})();";
+
+    // m.youtube.com -> youtube.com, de.m.wikipedia.org -> de.wikipedia.org (beim Wechsel zur Desktop-Seite)
+    static String desktopHostUrl(String url) {
+        try {
+            if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return url;
+            Uri u = Uri.parse(url);
+            String h = u.getHost();
+            if (h == null) return url;
+            String lh = h.toLowerCase(Locale.ROOT), nh = null;
+            for (String p : new String[]{"m.", "mobile.", "touch."}) {
+                if (lh.startsWith(p) && lh.indexOf('.', p.length()) > 0) {
+                    nh = lh.substring(p.length());
+                    break;
+                }
+            }
+            if (nh == null) {
+                int i = lh.indexOf(".m.");
+                if (i > 0 && lh.indexOf('.', i + 3) > 0) nh = lh.substring(0, i) + lh.substring(i + 2);
+            }
+            if (nh == null) return url;
+            return u.buildUpon().encodedAuthority(nh + (u.getPort() > 0 ? ":" + u.getPort() : "")).build().toString();
+        } catch (Throwable e) {
+            return url;
+        }
+    }
+
+    private String startScript(Tab t) {
         StringBuilder sb = new StringBuilder();
+        if (t != null && t.desktop) sb.append(DESK_JS);
         sb.append("(function(){var SITES=").append(sites.toString()).append(";");
         // Kompatibel-Modus: an dieser Seite (und in ihren Rahmen) nichts veraendern
         sb.append("function cmp(h){h=String(h||'').toLowerCase().replace(/^(www|m)\\./,'');while(h){var o=SITES[h];if(o&&o.cm)return true;var i=h.indexOf('.');if(i<0||h.indexOf('.',i+1)<0)return false;h=h.slice(i+1)}return false}");
@@ -1585,7 +1624,7 @@ public class KiwiPlugin extends Plugin {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 Set<String> all = new HashSet<>();
                 all.add("*");
-                t.startScript = WebViewCompat.addDocumentStartJavaScript(t.wv, startScript(), all);
+                t.startScript = WebViewCompat.addDocumentStartJavaScript(t.wv, startScript(t), all);
             }
         } catch (Throwable e) {
             t.startScript = null;
@@ -2198,8 +2237,10 @@ public class KiwiPlugin extends Plugin {
                 if (so.has("desk") && so.optBoolean("desk") != t.desktop && url != null && url.startsWith("http")) {
                     t.desktop = so.optBoolean("desk");
                     applyUa(t);
+                    installStartScript(t);
                     v.stopLoading();
-                    v.loadUrl(url);
+                    String du = t.desktop ? desktopHostUrl(url) : url;
+                    v.loadUrl(du, extraHeaders(du));
                     return;
                 }
                 if (url != null && url.startsWith("http")) {
@@ -2224,7 +2265,7 @@ public class KiwiPlugin extends Plugin {
 
             @Override
             public void onPageCommitVisible(WebView v, String url) {
-                if (t.startScript == null) v.evaluateJavascript(startScript(), null);
+                if (t.startScript == null) v.evaluateJavascript(startScript(t), null);
                 if (t.compat) return;
                 boolean dk = siteFlag(url, "dk", dark);
                 if (dk || dark) injectDark(v, dk);
@@ -2841,7 +2882,11 @@ public class KiwiPlugin extends Plugin {
             if (t != null) {
                 t.desktop = on;
                 applyUa(t);
-                t.wv.reload();
+                installStartScript(t);
+                String cur = t.wv.getUrl();
+                String du = on ? desktopHostUrl(cur) : cur;
+                if (du != null && !du.equals(cur)) t.wv.loadUrl(du, extraHeaders(du));
+                else t.wv.reload();
             }
             call.resolve();
         });
