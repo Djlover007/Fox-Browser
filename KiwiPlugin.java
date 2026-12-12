@@ -130,6 +130,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
+import android.content.SharedPreferences;
+import org.json.JSONTokener;
+import com.getcapacitor.JSArray;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -213,6 +216,7 @@ public class KiwiPlugin extends Plugin {
         String mobileUa;
         String origUa;
         volatile boolean compat;
+        final List<JSONObject> gmMenu = new ArrayList<>();
     }
 
     private FrameLayout box;
@@ -1381,13 +1385,513 @@ public class KiwiPlugin extends Plugin {
             for (int i = 0; i < scripts.length(); i++) {
                 JSONObject s = scripts.getJSONObject(i);
                 if (s.optBoolean("start", false)) continue;
-                if (Pattern.compile(s.optString("re", "^$")).matcher(url).find()) {
-                    wv.evaluateJavascript("(function(){try{" + s.optString("code", "") + "\n}catch(e){}})()", null);
+                try {
+                    String xre = s.optString("xre", "");
+                    if (!xre.isEmpty() && Pattern.compile(xre).matcher(url).find()) continue;
+                    if (Pattern.compile(s.optString("re", "^$")).matcher(url).find()) wv.evaluateJavascript(usSource(s), null);
+                } catch (Throwable e) {
+                    // kaputtes Muster: dieses Skript auslassen
                 }
             }
         } catch (Throwable e) {
             // kaputtes Muster: ignorieren
         }
+    }
+
+    // ===== Userscripts mit GM-Funktionen (Greasy Fork / Tampermonkey-Art) =====
+    private final Map<String, String> gmTok = new HashMap<>();
+    private final Map<String, String> usCode = new HashMap<>();
+    private boolean gmReinstall;
+
+    private String gmToken(String id) {
+        synchronized (gmTok) {
+            String k = gmTok.get(id);
+            if (k == null) {
+                byte[] b = new byte[18];
+                new java.security.SecureRandom().nextBytes(b);
+                k = Base64.encodeToString(b, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING);
+                gmTok.put(id, k);
+            }
+            return k;
+        }
+    }
+
+    private SharedPreferences gmPrefs() {
+        return getContext().getSharedPreferences("foxgm", Context.MODE_PRIVATE);
+    }
+
+    private JSONObject gmVals(String id) {
+        try {
+            return new JSONObject(gmPrefs().getString(id, "{}"));
+        } catch (Throwable e) {
+            return new JSONObject();
+        }
+    }
+
+    private static boolean safeId(String id) {
+        return id != null && id.matches("^[a-zA-Z0-9_-]{1,40}$");
+    }
+
+    private File usFile(String id) {
+        File d = new File(getContext().getFilesDir(), "us");
+        if (!d.exists()) d.mkdirs();
+        return new File(d, id + ".js");
+    }
+
+    private String usCodeOf(String id) {
+        if (!safeId(id)) return "";
+        synchronized (usCode) {
+            String c = usCode.get(id);
+            if (c != null) return c;
+        }
+        String c = "";
+        try (FileInputStream in = new FileInputStream(usFile(id))) {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            c = bo.toString("UTF-8");
+        } catch (Throwable e) {
+            c = "";
+        }
+        synchronized (usCode) {
+            usCode.put(id, c);
+        }
+        return c;
+    }
+
+    /** Fertiger Quelltext eines Userscripts: eigene Skripte schlicht, installierte mit GM-Funktionen. */
+    private String usSource(JSONObject s) {
+        String id = s.optString("id", "");
+        String pre = s.optString("pre", "");
+        if (pre.isEmpty() || !safeId(id)) {
+            return "(function(){try{" + s.optString("code", "") + "\n}catch(e){}})();";
+        }
+        String p = pre.replace("__FOXGMTOKEN__", gmToken(id)).replace("__FOXGMVALS__", gmVals(id).toString());
+        String at = s.optString("at", "idle");
+        String run = "function __run(){try{\n" + usCodeOf(id) + "\n}catch(e){console.error('Userscript '+GM_info.script.name+':',e)}}";
+        String when;
+        switch (at) {
+            case "start":
+                when = "__run();";
+                break;
+            case "body":
+                when = "if(document.body)__run();else{var __mo=new MutationObserver(function(){if(document.body){__mo.disconnect();__run()}});__mo.observe(document.documentElement,{childList:true,subtree:true})}";
+                break;
+            case "end":
+                when = "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',__run);else __run();";
+                break;
+            default:
+                when = "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(__run,0)});else setTimeout(__run,0);";
+        }
+        return "(function(){" + p + "\n" + run + "\n" + when + "})();";
+    }
+
+    private static boolean privateAddr(java.net.InetAddress a) {
+        if (a.isLoopbackAddress() || a.isSiteLocalAddress() || a.isLinkLocalAddress() || a.isAnyLocalAddress() || a.isMulticastAddress()) return true;
+        byte[] b = a.getAddress();
+        if (b.length == 4) {
+            int x = b[0] & 0xff, y = b[1] & 0xff;
+            return x == 0 || (x == 100 && y >= 64 && y < 128) || (x == 169 && y == 254) || x >= 224;
+        }
+        return b.length == 16 && (b[0] & 0xfe) == 0xfc;
+    }
+
+    private static void checkPublic(String host) throws Exception {
+        if (host == null || host.isEmpty() || isLocalHost(host.toLowerCase())) throw new Exception("Adresse im eigenen Netz ist nicht erlaubt");
+        for (java.net.InetAddress a : java.net.InetAddress.getAllByName(host)) {
+            if (privateAddr(a)) throw new Exception("Adresse im eigenen Netz ist nicht erlaubt");
+        }
+    }
+
+    interface HostRule {
+        boolean ok(String host);
+    }
+
+    /** HTTP-Anfrage fuer Userscripts: nur oeffentliche Adressen, Umleitungen werden einzeln geprueft. */
+    private JSONObject gmHttp(String url, String method, JSONObject headers, String data, boolean bin, int timeout,
+                              long max, HostRule rule, boolean httpsOnly, boolean cookies) throws Exception {
+        String u = url;
+        for (int hop = 0; hop < 6; hop++) {
+            Uri pu = Uri.parse(u);
+            String sc = pu.getScheme() == null ? "" : pu.getScheme().toLowerCase();
+            if (!sc.equals("https") && !(sc.equals("http") && !httpsOnly)) throw new Exception("Nur https-Adressen sind erlaubt");
+            String host = pu.getHost() == null ? "" : pu.getHost().toLowerCase();
+            if (rule != null && !rule.ok(host)) throw new Exception("Das Skript darf " + host + " nicht laden");
+            checkPublic(host);
+            HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(timeout);
+            c.setReadTimeout(timeout);
+            c.setRequestMethod(method);
+            c.setRequestProperty("User-Agent", chromeUa(WebSettings.getDefaultUserAgent(getContext())));
+            if (cookies) {
+                String ck = CookieManager.getInstance().getCookie(u);
+                if (ck != null && !ck.isEmpty()) c.setRequestProperty("Cookie", ck);
+            }
+            if (headers != null) {
+                java.util.Iterator<String> it = headers.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    if (k.matches("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")) c.setRequestProperty(k, headers.optString(k).replaceAll("[\\r\\n]", " "));
+                }
+            }
+            if (data != null && hop == 0 && !method.equals("GET") && !method.equals("HEAD")) {
+                byte[] body = data.getBytes("UTF-8");
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(body.length);
+                c.getOutputStream().write(body);
+            }
+            int code = c.getResponseCode();
+            String loc = c.getHeaderField("Location");
+            if (code >= 300 && code < 400 && loc != null && code != 304) {
+                u = new URL(new URL(u), loc).toString();
+                if (code != 307 && code != 308) {
+                    method = "GET";
+                    data = null;
+                }
+                c.disconnect();
+                continue;
+            }
+            InputStream in;
+            try {
+                in = c.getInputStream();
+            } catch (Throwable e) {
+                in = c.getErrorStream();
+            }
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            if (in != null) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    bo.write(buf, 0, n);
+                    if (bo.size() > max) throw new Exception("Antwort ist zu gross");
+                }
+                in.close();
+            }
+            StringBuilder hs = new StringBuilder();
+            for (Map.Entry<String, List<String>> e : c.getHeaderFields().entrySet()) {
+                if (e.getKey() == null) continue;
+                for (String v : e.getValue()) hs.append(e.getKey().toLowerCase()).append(": ").append(v).append("\r\n");
+            }
+            JSONObject r = new JSONObject();
+            r.put("status", code);
+            r.put("statusText", c.getResponseMessage() == null ? "" : c.getResponseMessage());
+            r.put("headers", hs.toString());
+            r.put("url", u);
+            if (bin) r.put("b64", Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP));
+            else {
+                String cs = "UTF-8";
+                String ct = c.getContentType();
+                if (ct != null) {
+                    java.util.regex.Matcher m = Pattern.compile("charset=\"?([\\w.:-]+)", Pattern.CASE_INSENSITIVE).matcher(ct);
+                    if (m.find()) cs = m.group(1);
+                }
+                try {
+                    r.put("text", new String(bo.toByteArray(), cs));
+                } catch (Throwable e) {
+                    r.put("text", new String(bo.toByteArray(), "UTF-8"));
+                }
+            }
+            c.disconnect();
+            return r;
+        }
+        throw new Exception("Zu viele Umleitungen");
+    }
+
+    static boolean isUserJs(String u) {
+        try {
+            String p = Uri.parse(u).getPath();
+            return p != null && p.toLowerCase().endsWith(".user.js");
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private void usInstallEvent(Tab t, String url) {
+        JSObject o = new JSObject();
+        o.put("id", t.id);
+        o.put("url", url);
+        notifyListeners("usInstall", o);
+    }
+
+    private JSONObject usById(String id) {
+        try {
+            for (int i = 0; i < scripts.length(); i++) {
+                JSONObject s = scripts.getJSONObject(i);
+                if (id.equals(s.optString("id"))) return s;
+            }
+        } catch (Throwable e) {
+            // nichts
+        }
+        return null;
+    }
+
+    private static boolean jsonHas(JSONArray a, String v) {
+        if (a == null) return false;
+        for (int i = 0; i < a.length(); i++) if (v.equals(a.optString(i))) return true;
+        return false;
+    }
+
+    /** Nachricht eines installierten Userscripts (nur mit dem geheimen Schluessel dieses Skripts). */
+    private void gmMessage(Tab t, String data, boolean isMain, String pageHost, androidx.webkit.JavaScriptReplyProxy reply) {
+        try {
+            if (!isMain || data == null || data.length() > 4_000_000) return;
+            JSONObject m = new JSONObject(data);
+            final String id = m.optString("id");
+            String exp;
+            synchronized (gmTok) {
+                exp = gmTok.get(id);
+            }
+            if (exp == null || !exp.equals(m.optString("t"))) return;
+            final JSONObject sc = usById(id);
+            if (sc == null) return;
+            String op = m.optString("op");
+            JSONArray ops = sc.optJSONArray("ops");
+            String need = op.equals("set") || op.equals("del") ? "val" : op;
+            if (!jsonHas(ops, need)) return;
+            final JSONObject d = m.optJSONObject("d") == null ? new JSONObject() : m.optJSONObject("d");
+            switch (op) {
+                case "set":
+                case "del": {
+                    synchronized (gmPrefs()) {
+                        JSONObject v = gmVals(id);
+                        String k = d.optString("k");
+                        if (op.equals("set")) v.put(k, new JSONTokener(d.optString("v", "null")).nextValue());
+                        else v.remove(k);
+                        String s = v.toString();
+                        if (s.length() > 2_000_000) return;
+                        gmPrefs().edit().putString(id, s).apply();
+                    }
+                    if (!gmReinstall) {
+                        gmReinstall = true;
+                        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                            gmReinstall = false;
+                            for (Tab x : tabs.values()) installStartScript(x);
+                        }, 1500);
+                    }
+                    break;
+                }
+                case "xhr": {
+                    final int rid = d.optInt("rid");
+                    final JSONArray con = sc.optJSONArray("connect");
+                    final boolean any = con == null || con.length() == 0 || jsonHas(con, "*");
+                    final String ph = pageHost == null ? "" : pageHost.toLowerCase();
+                    final HostRule rule = h -> {
+                        if (any || h.equals(ph)) return true;
+                        for (int i = 0; i < con.length(); i++) {
+                            String c = con.optString(i).toLowerCase();
+                            if (c.equals("self") ? h.equals(ph) : (h.equals(c) || h.endsWith("." + c))) return true;
+                        }
+                        return false;
+                    };
+                    final String target = d.optString("url");
+                    final String th = Uri.parse(target).getHost() == null ? "" : Uri.parse(target).getHost().toLowerCase();
+                    final boolean ck = !d.optBoolean("anon") && !any && (th.equals(ph) || rule.ok(th));
+                    net.execute(() -> {
+                        JSONObject r;
+                        try {
+                            int to = d.optInt("timeout", 0);
+                            r = gmHttp(target, d.optString("method", "GET").toUpperCase().replaceAll("[^A-Z]", ""), d.optJSONObject("headers"),
+                                d.isNull("data") ? null : d.optString("data"), d.optBoolean("bin"), to > 0 ? Math.min(to, 120000) : 30000,
+                                25_000_000, rule, false, ck);
+                        } catch (java.net.SocketTimeoutException e) {
+                            r = new JSONObject();
+                            try {
+                                r.put("err", "Zeitüberschreitung");
+                                r.put("timeout", true);
+                            } catch (Throwable x) {
+                                // nichts
+                            }
+                        } catch (Throwable e) {
+                            r = new JSONObject();
+                            try {
+                                r.put("err", String.valueOf(e.getMessage()));
+                            } catch (Throwable x) {
+                                // nichts
+                            }
+                        }
+                        try {
+                            r.put("id", id);
+                            r.put("rid", rid);
+                        } catch (Throwable x) {
+                            // nichts
+                        }
+                        final String out = r.toString();
+                        ui(() -> {
+                            try {
+                                reply.postMessage(out);
+                            } catch (Throwable x) {
+                                // Seite ist schon weg
+                            }
+                        });
+                    });
+                    break;
+                }
+                case "tab": {
+                    String u = d.optString("url");
+                    if (!u.startsWith("https://") && !u.startsWith("http://")) return;
+                    JSObject o = new JSObject();
+                    o.put("id", t.id);
+                    o.put("url", u);
+                    o.put("bg", d.optBoolean("bg"));
+                    notifyListeners("gmTab", o);
+                    break;
+                }
+                case "clip": {
+                    final String txt = d.optString("text");
+                    ui(() -> {
+                        try {
+                            ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                            cm.setPrimaryClip(ClipData.newPlainText("Fox Browser", txt));
+                        } catch (Throwable e) {
+                            // nichts
+                        }
+                    });
+                    break;
+                }
+                case "note": {
+                    JSObject o = new JSObject();
+                    o.put("id", t.id);
+                    o.put("name", sc.optString("name"));
+                    o.put("title", d.optString("title"));
+                    o.put("text", d.optString("text"));
+                    notifyListeners("gmNote", o);
+                    break;
+                }
+                case "dl": {
+                    String u = d.optString("url");
+                    if (!u.startsWith("https://") && !u.startsWith("http://")) return;
+                    String nm = d.optString("name").replaceAll("[\\\\/:*?\"<>|\\r\\n]", "_");
+                    final String cd = nm.isEmpty() ? null : "attachment; filename=\"" + nm + "\"";
+                    final String fu = u;
+                    ui(() -> startDownload(fu, chromeUa(WebSettings.getDefaultUserAgent(getContext())), cd, null));
+                    break;
+                }
+                case "menu": {
+                    String nonce = d.optString("nonce");
+                    if (!nonce.matches("^[a-z0-9]{4,40}$")) return;
+                    JSONArray l = d.optJSONArray("list");
+                    synchronized (t.gmMenu) {
+                        for (int i = t.gmMenu.size() - 1; i >= 0; i--) if (id.equals(t.gmMenu.get(i).optString("sid"))) t.gmMenu.remove(i);
+                        for (int i = 0; l != null && i < l.length() && i < 30; i++) {
+                            JSONObject e = l.getJSONObject(i);
+                            JSONObject o = new JSONObject();
+                            o.put("sid", id);
+                            o.put("script", sc.optString("name"));
+                            o.put("nonce", nonce);
+                            o.put("n", e.optInt("i"));
+                            o.put("name", e.optString("n"));
+                            t.gmMenu.add(o);
+                        }
+                    }
+                    break;
+                }
+                default:
+                    break;
+            }
+        } catch (Throwable e) {
+            // kaputte Nachricht: ignorieren
+        }
+    }
+
+    @PluginMethod
+    public void fetchText(final PluginCall call) {
+        final String url = call.getString("url", "");
+        net.execute(() -> {
+            try {
+                JSONObject r = gmHttp(url, "GET", null, null, false, 30000, 8_000_000, null, true, false);
+                int st = r.optInt("status");
+                if (st < 200 || st >= 300) throw new Exception("Fehler " + st);
+                JSObject o = new JSObject();
+                o.put("text", r.optString("text"));
+                o.put("url", r.optString("url"));
+                call.resolve(o);
+            } catch (Throwable e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void usPut(final PluginCall call) {
+        final String id = call.getString("id", "");
+        final String code = call.getString("code", "");
+        if (!safeId(id)) {
+            call.reject("bad id");
+            return;
+        }
+        net.execute(() -> {
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(usFile(id))) {
+                out.write(code.getBytes("UTF-8"));
+                synchronized (usCode) {
+                    usCode.put(id, code);
+                }
+                call.resolve();
+            } catch (Throwable e) {
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void usGet(final PluginCall call) {
+        final String id = call.getString("id", "");
+        net.execute(() -> {
+            JSObject o = new JSObject();
+            o.put("code", usCodeOf(id));
+            call.resolve(o);
+        });
+    }
+
+    @PluginMethod
+    public void usDel(final PluginCall call) {
+        final String id = call.getString("id", "");
+        if (safeId(id)) {
+            usFile(id).delete();
+            synchronized (usCode) {
+                usCode.remove(id);
+            }
+            gmPrefs().edit().remove(id).apply();
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void gmClear(final PluginCall call) {
+        final String id = call.getString("id", "");
+        if (safeId(id)) gmPrefs().edit().remove(id).apply();
+        ui(() -> {
+            for (Tab x : tabs.values()) installStartScript(x);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void gmMenu(final PluginCall call) {
+        Tab t = tabs.get(call.getInt("id", -1));
+        JSArray a = new JSArray();
+        if (t != null) synchronized (t.gmMenu) {
+            for (JSONObject o : t.gmMenu) a.put(o);
+        }
+        JSObject o = new JSObject();
+        o.put("list", a);
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void gmMenuRun(final PluginCall call) {
+        final Tab t = tabs.get(call.getInt("id", -1));
+        final String nonce = call.getString("nonce", "");
+        final int n = call.getInt("n", 0);
+        if (t == null || !nonce.matches("^[a-z0-9]{4,40}$")) {
+            call.resolve();
+            return;
+        }
+        ui(() -> {
+            t.wv.evaluateJavascript("window.dispatchEvent(new CustomEvent('" + nonce + "',{detail:" + n + "}))", null);
+            call.resolve();
+        });
     }
 
     private void externalIntent(String u) {
@@ -1504,6 +2008,11 @@ public class KiwiPlugin extends Plugin {
         sb.append("var ht='';try{ht=window.top.location.hostname}catch(e){try{var ao=location.ancestorOrigins;if(ao&&ao.length)ht=new URL(ao[ao.length-1]).hostname}catch(x){}}");
         sb.append("if(cmp(ht)||cmp(location.hostname))return;");
         sb.append("if(window.__foxStart)return;window.__foxStart=1;");
+        // Kanal fuer installierte Userscripts: vor der Seite sichern und verstecken
+        sb.append("var __FG=null;try{if(typeof FoxGM!=='undefined'){var __o=FoxGM,__gd=null;try{__gd=Function.prototype.call.bind(Object.getOwnPropertyDescriptor(MessageEvent.prototype,'data').get)}catch(e){}");
+        sb.append("__FG={p:__o.postMessage.bind(__o),js:JSON.stringify,jp:JSON.parse,h:Object.create(null)};");
+        sb.append("__o.addEventListener('message',function(ev){try{var d=__FG.jp(__gd?__gd(ev):ev.data),f=d&&__FG.h[d.id];if(f)f(d)}catch(e){}});");
+        sb.append("try{delete window.FoxGM}catch(e){}}}catch(e){}");
         sb.append("try{var R=URL.revokeObjectURL;URL.revokeObjectURL=function(u){setTimeout(function(){try{R.call(URL,u)}catch(e){}},120000)};}catch(e){}");
         sb.append("try{var C=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){try{if(this.download)window.__foxDlName=this.download}catch(e){}return C.apply(this,arguments)};}catch(e){}");
         sb.append("document.addEventListener('click',function(e){try{var a=e.target.closest&&e.target.closest('a[download]');if(a)window.__foxDlName=a.getAttribute('download')||''}catch(x){}},true);");
@@ -1560,8 +2069,10 @@ public class KiwiPlugin extends Plugin {
             for (int i = 0; i < scripts.length(); i++) {
                 JSONObject us = scripts.getJSONObject(i);
                 if (!us.optBoolean("start", false)) continue;
-                sb.append("try{if(window.top===window&&new RegExp(").append(JSONObject.quote(us.optString("re", "^$"))).append(").test(location.href)){(function(){\n")
-                    .append(us.optString("code", "")).append("\n})()}}catch(e){}");
+                String xre = us.optString("xre", "");
+                sb.append("try{if(window.top===window&&new RegExp(").append(JSONObject.quote(us.optString("re", "^$"))).append(").test(location.href)")
+                    .append(xre.isEmpty() ? "" : "&&!new RegExp(" + JSONObject.quote(xre) + ").test(location.href)").append("){\n")
+                    .append(usSource(us)).append("\n}}catch(e){}");
             }
         } catch (Throwable e) {
             // kaputtes Skript: weglassen
@@ -2181,6 +2692,10 @@ public class KiwiPlugin extends Plugin {
                         }
                     }
                 }
+                if ((sc.equals("http") || sc.equals("https")) && r.isForMainFrame() && isUserJs(u)) {
+                    usInstallEvent(t, u);
+                    return true;
+                }
                 if (sc.equals("http") || sc.equals("https") || sc.equals("about") || sc.equals("blob") || sc.equals("data")) return false;
                 if (r.isForMainFrame() || r.hasGesture()) externalIntent(u);
                 return true;
@@ -2220,6 +2735,15 @@ public class KiwiPlugin extends Plugin {
                         v.loadUrl(hu, prepLoad(t, hu));
                         return;
                     }
+                }
+                synchronized (t.gmMenu) {
+                    t.gmMenu.clear();
+                }
+                if (url != null && url.startsWith("http") && isUserJs(url)) {
+                    v.stopLoading();
+                    usInstallEvent(t, url);
+                    if (v.canGoBack()) v.goBack();
+                    return;
                 }
                 if (url != null && url.startsWith("http")) {
                     boolean cm = compatFor(url);
@@ -2565,7 +3089,8 @@ public class KiwiPlugin extends Plugin {
         });
 
         wv.setDownloadListener((url, ua, cd, mime, len) -> {
-            if (url != null && (url.startsWith("blob:") || url.startsWith("data:"))) blobDownload(t, url, cd, mime);
+            if (url != null && url.startsWith("http") && isUserJs(url)) usInstallEvent(t, url);
+            else if (url != null && (url.startsWith("blob:") || url.startsWith("data:"))) blobDownload(t, url, cd, mime);
             else startDownload(url, ua, cd, mime);
         });
         wv.addJavascriptInterface(foxBlob, "FoxBlob");
@@ -2575,6 +3100,8 @@ public class KiwiPlugin extends Plugin {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 Set<String> all = new HashSet<>();
                 all.add("*");
+                WebViewCompat.addWebMessageListener(wv, "FoxGM", all, (view, message, sourceOrigin, isMainFrame, replyProxy) ->
+                    gmMessage(t, message.getData(), isMainFrame, sourceOrigin == null ? null : sourceOrigin.getHost(), replyProxy));
                 WebViewCompat.addWebMessageListener(wv, "FoxFill", all, (view, message, sourceOrigin, isMainFrame, replyProxy) -> {
                     if (isMainFrame || !"focus".equals(message.getData())) return;
                     t.fillProxy = replyProxy;
