@@ -72,6 +72,7 @@ import android.view.ViewGroup;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
+import android.webkit.HttpAuthHandler;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
 import android.webkit.PermissionRequest;
@@ -276,6 +277,11 @@ public class KiwiPlugin extends Plugin {
     @Override
     public void load() {
         instance = this;
+        try {
+            new FoxExt(this, getActivity());
+        } catch (Throwable e) {
+            log("Erweiterungen nicht gestartet: " + e);
+        }
         try {
             chooser = getActivity().registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
                 ValueCallback<Uri[]> cb = fileCb;
@@ -1937,7 +1943,7 @@ public class KiwiPlugin extends Plugin {
 
     private static boolean isLocalHost(String h) {
         if (h == null) return true;
-        return h.equals("localhost") || h.startsWith("127.") || h.startsWith("10.") || h.startsWith("192.168.") || h.endsWith(".local")
+        return h.equals("localhost") || h.endsWith(".localhost") || h.startsWith("127.") || h.startsWith("10.") || h.startsWith("192.168.") || h.endsWith(".local")
             || h.matches("^172\\.(1[6-9]|2\\d|3[01])\\..*");
     }
 
@@ -2703,6 +2709,11 @@ public class KiwiPlugin extends Plugin {
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                FoxExt fx = FoxExt.inst;
+                if (fx != null) {
+                    WebResourceResponse er = fx.serve(r.getUrl());
+                    if (er != null) return er;
+                }
                 if (r.isForMainFrame() || t.compat || !siteFlag(t.url, "ab", adblock)) return null;
                 String host = r.getUrl().getHost();
                 if (isBlocked(host)) return emptyResponse();
@@ -2785,10 +2796,12 @@ public class KiwiPlugin extends Plugin {
                 t.url = url;
                 t.progress = 5;
                 emit(t);
+                if (FoxExt.inst != null) FoxExt.inst.tabStarted(t, url);
             }
 
             @Override
             public void onPageCommitVisible(WebView v, String url) {
+                if (FoxExt.inst != null && !t.error) FoxExt.inst.tabCommit(t, url);
                 if (t.startScript == null) v.evaluateJavascript(startScript(t), null);
                 if (t.compat) return;
                 boolean dk = siteFlag(url, "dk", dark);
@@ -2816,6 +2829,7 @@ public class KiwiPlugin extends Plugin {
                     });
                 }
                 emit(t);
+                if (FoxExt.inst != null && !t.error) FoxExt.inst.tabFinished(t, url);
                 if (!t.error && url != null && url.startsWith("http")) {
                     JSObject o = new JSObject();
                     o.put("id", t.id);
@@ -2829,6 +2843,7 @@ public class KiwiPlugin extends Plugin {
             public void doUpdateVisitedHistory(WebView v, String url, boolean isReload) {
                 if (!t.error) t.url = url;
                 emit(t);
+                if (FoxExt.inst != null && !t.error) FoxExt.inst.tabUrl(t, url);
             }
 
             @Override
@@ -2853,6 +2868,7 @@ public class KiwiPlugin extends Plugin {
                 log("Seiten-Prozess " + (crash ? "abgestürzt" : "vom System beendet (Speicher)") + ": " + (t.incognito ? "[Inkognito]" : t.url));
                 mediaGoneFor(t);
                 if (tabs.get(t.id) == t) tabs.remove(t.id);
+                if (FoxExt.inst != null) FoxExt.inst.tabClosed(t.id);
                 try {
                     box().removeView(t.holder);
                     v.destroy();
@@ -2864,6 +2880,12 @@ public class KiwiPlugin extends Plugin {
                 o.put("crash", crash);
                 notifyListeners("gone", o);
                 return true;
+            }
+
+            @Override
+            public void onReceivedHttpAuthRequest(WebView v, HttpAuthHandler h, String host, String realm) {
+                if (FoxExt.inst != null && FoxExt.inst.auth(t, h, host, realm)) return;
+                super.onReceivedHttpAuthRequest(v, h, host, realm);
             }
 
             @Override
@@ -2893,6 +2915,7 @@ public class KiwiPlugin extends Plugin {
             public void onReceivedTitle(WebView v, String title) {
                 t.title = title == null ? "" : title;
                 emit(t);
+                if (FoxExt.inst != null) FoxExt.inst.tabTitle(t, t.title);
             }
 
             @Override
@@ -2918,6 +2941,7 @@ public class KiwiPlugin extends Plugin {
                 Tab n = createTab(t.incognito, t.desktop);
                 WebView.WebViewTransport tr = (WebView.WebViewTransport) resultMsg.obj;
                 tr.setWebView(n.wv);
+                if (FoxExt.inst != null) FoxExt.inst.tabOpened(n.id, t.id);
                 resultMsg.sendToTarget();
                 JSObject o = new JSObject();
                 o.put("id", n.id);
@@ -3112,6 +3136,7 @@ public class KiwiPlugin extends Plugin {
         } catch (Throwable e) {
             // ohne Rahmen-Ausfuellen weiter
         }
+        if (FoxExt.inst != null) FoxExt.inst.attachTab(t);
 
         wv.setOnLongClickListener(v -> {
             WebView.HitTestResult h = wv.getHitTestResult();
@@ -3247,6 +3272,203 @@ public class KiwiPlugin extends Plugin {
         notifyListeners("download", o);
     }
 
+    // ---------------------------------------------------------------- Erweiterungen (FoxExt)
+
+    void extEvent(String name, JSObject o) {
+        notifyListeners(name, o);
+    }
+
+    Tab extTab(int id) {
+        return tabs.get(id);
+    }
+
+    Tab extCur() {
+        return tabs.get(curId);
+    }
+
+    int extCurId() {
+        return curId;
+    }
+
+    List<Tab> extTabs() {
+        List<Integer> ids = new ArrayList<>(tabs.keySet());
+        java.util.Collections.sort(ids);
+        List<Tab> l = new ArrayList<>();
+        for (Integer i : ids) l.add(tabs.get(i));
+        return l;
+    }
+
+    int extIndex(int id) {
+        int i = 0;
+        for (Tab t : extTabs()) {
+            if (t.id == id) return i;
+            i++;
+        }
+        return -1;
+    }
+
+    String extUa() {
+        Tab t = tabs.get(curId);
+        if (t != null && t.mobileUa != null) return t.mobileUa;
+        try {
+            return chromeUa(WebSettings.getDefaultUserAgent(getContext()));
+        } catch (Throwable e) {
+            return "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+        }
+    }
+
+    /** Neuer Tab fuer eine Erweiterung (tabs.create); die Oberflaeche nimmt ihn ueber "opened" auf. */
+    Tab extNewTab(String url, boolean active) {
+        Tab cur = tabs.get(curId);
+        Tab t = createTab(false, cur != null && cur.desktop);
+        if (url != null && !url.isEmpty()) {
+            t.url = url;
+            t.wv.loadUrl(url, prepLoad(t, url));
+        }
+        if (FoxExt.inst != null && cur != null) FoxExt.inst.tabOpened(t.id, cur.id);
+        JSObject o = new JSObject();
+        o.put("id", t.id);
+        o.put("from", cur == null ? -1 : cur.id);
+        o.put("incognito", false);
+        o.put("bg", !active);
+        o.put("url", url == null ? "" : url);
+        notifyListeners("opened", o);
+        return t;
+    }
+
+    void extLoad(Tab t, String url) {
+        t.url = url;
+        t.wv.loadUrl(url, prepLoad(t, url));
+    }
+
+    void extSelect(int id) {
+        JSObject o = new JSObject();
+        o.put("id", id);
+        notifyListeners("extSelect", o);
+    }
+
+    void extClose(int id) {
+        JSObject o = new JSObject();
+        o.put("id", id);
+        notifyListeners("closeReq", o);
+    }
+
+    void extExternal(String u) {
+        externalIntent(u);
+    }
+
+    @PluginMethod
+    public void extList(PluginCall call) {
+        ui(() -> {
+            JSObject o = new JSObject();
+            o.put("list", FoxExt.inst == null ? new com.getcapacitor.JSArray() : FoxExt.inst.list(curId));
+            call.resolve(o);
+        });
+    }
+
+    @PluginMethod
+    public void extInstall(final PluginCall call) {
+        final String data = call.getString("data", "");
+        ui(() -> {
+            try {
+                if (FoxExt.inst == null) throw new Exception("Erweiterungen nicht verfügbar");
+                String id = FoxExt.inst.install(data);
+                JSObject o = new JSObject();
+                o.put("id", id);
+                call.resolve(o);
+            } catch (Throwable e) {
+                log("Erweiterung nicht installiert: " + e);
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void extRemove(PluginCall call) {
+        final String id = call.getString("id", "");
+        ui(() -> {
+            if (FoxExt.inst != null) FoxExt.inst.remove(id);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void extToggle(PluginCall call) {
+        final String id = call.getString("id", "");
+        final boolean on = Boolean.TRUE.equals(call.getBoolean("on", true));
+        ui(() -> {
+            if (FoxExt.inst != null) FoxExt.inst.setEnabled(id, on);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void extPopup(PluginCall call) {
+        final String id = call.getString("id", "");
+        ui(() -> {
+            if (FoxExt.inst != null) FoxExt.inst.openPopup(id);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void extPc(PluginCall call) {
+        final String id = call.getString("id", "");
+        final String host = call.getString("host", "");
+        final int shift = call.getInt("shift", 100);
+        ui(() -> {
+            if (FoxExt.inst != null) FoxExt.inst.setPc(id, host, shift);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void extLog(PluginCall call) {
+        final String id = call.getString("id", "");
+        ui(() -> {
+            JSObject o = new JSObject();
+            o.put("text", FoxExt.inst == null ? "" : FoxExt.inst.logText(id));
+            call.resolve(o);
+        });
+    }
+
+    @PluginMethod
+    public void extMenu(PluginCall call) {
+        final String id = call.getString("id", "");
+        final String menu = call.getString("menu", "");
+        ui(() -> {
+            if (FoxExt.inst != null) FoxExt.inst.menuClick(id, menu);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void extCommand(PluginCall call) {
+        final String id = call.getString("id", "");
+        final String name = call.getString("name", "");
+        ui(() -> {
+            if (FoxExt.inst != null) FoxExt.inst.command(id, name);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void extReload(PluginCall call) {
+        final String id = call.getString("id", "");
+        ui(() -> {
+            if (FoxExt.inst != null && FoxExt.inst.exts.get(id) != null) FoxExt.inst.reload(FoxExt.inst.exts.get(id));
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void extProxyOff(PluginCall call) {
+        ui(() -> {
+            if (FoxExt.inst != null) FoxExt.inst.clearProxy();
+            call.resolve();
+        });
+    }
+
     // ---------------------------------------------------------------- Methoden fuer die Oberflaeche
 
     @PluginMethod
@@ -3286,7 +3508,9 @@ public class KiwiPlugin extends Plugin {
     public void select(final PluginCall call) {
         final int id = call.getInt("id", -1);
         ui(() -> {
+            boolean changed = curId != id;
             curId = id;
+            if (changed && FoxExt.inst != null) FoxExt.inst.tabActivated(id);
             applyVisibility();
             updateAutoPip();
             call.resolve();
@@ -3373,6 +3597,7 @@ public class KiwiPlugin extends Plugin {
         final int id = call.getInt("id", -1);
         ui(() -> {
             Tab t = tabs.remove(id);
+            if (t != null && FoxExt.inst != null) FoxExt.inst.tabClosed(id);
             if (t != null) {
                 if (mediaTab == t) mediaStop();
                 try {

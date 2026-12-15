@@ -151,6 +151,14 @@ body.pwon .toast{bottom:calc(8px + env(safe-area-inset-bottom,0px))}
 .bnav button{height:48px;display:grid;place-items:center;color:var(--fg);border-radius:14px}
 .bnav button:active{background:var(--surface2)}
 .bnav button[disabled]{opacity:.32}
+.extb img{width:24px;height:24px;border-radius:6px;object-fit:contain}
+.extb .bd{position:absolute;right:0;bottom:3px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;font:700 10px/16px var(--font-body);color:#fff;text-align:center;box-shadow:0 0 0 2px var(--bg)}
+.extcard{background:var(--surface);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.exthead{display:flex;align-items:center;gap:12px}.exthead img,.exthead .ph{width:40px;height:40px;border-radius:10px;flex:none;object-fit:contain;display:grid;place-items:center;background:var(--line)}
+.exthead div{flex:1;min-width:0}.exthead b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.exthead small{color:var(--muted);font-size:12px}
+.extbtns{display:flex;gap:8px;flex-wrap:wrap}.extbtns .btn{flex:1}
+.extpc{display:flex;gap:8px;align-items:stretch}.extpc input.exh{flex:1 1 auto;min-width:0;width:auto}.extpc input.exn{flex:0 0 70px;width:70px;min-width:0}.extpc .btn{flex:none}
+.extlog{white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,monospace;background:var(--surface);border-radius:12px;padding:12px;max-height:55vh;overflow:auto;user-select:text;-webkit-user-select:text}
 .tcount{width:26px;height:26px;border:2.2px solid currentColor;border-radius:8px;display:grid;place-items:center;font:700 13px var(--font-body)}
 
 /* Blatt von unten */
@@ -246,6 +254,7 @@ input[type=file]::file-selector-button{border:0;border-radius:12px;padding:9px 1
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
     <symbol id="i-mask" viewBox="0 0 24 24"><path d="M3 9c3-3 15-3 18 0v3c0 4-3 7-6 7-1.3 0-2-.8-3-.8s-1.700.8-3 .8c-3 0-6-3-6-7z"/><circle cx="8.500" cy="12" r="1.500"/><circle cx="15.500" cy="12" r="1.500"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.900 4.900 7 7M17 17l2.100 2.100M4.900 19.100 7 17M17 7l2.100-2.100"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 24 24"><path d="M9 4.5a2 2 0 1 1 4 0V6h4a1 1 0 0 1 1 1v4h1.500a2 2 0 1 1 0 4H18v4a1 1 0 0 1-1 1h-4v-1.500a2 2 0 1 0-4 0V20H5a1 1 0 0 1-1-1v-4h1.500a2 2 0 1 0 0-4H4V7a1 1 0 0 1 1-1h4z"/></symbol>
     <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
     <symbol id="i-tab" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></symbol>
@@ -286,6 +295,7 @@ input[type=file]::file-selector-button{border:0;border-radius:12px;padding:9px 1
     <span class="lock" id="lock" data-act="site" role="button" aria-label="Seiten-Einstellungen"></span>
     <input id="url" type="text" inputmode="url" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Suchen oder Adresse eingeben" aria-label="Adresse">
     <button class="ib" id="flb" data-act="foxload" aria-label="Mit Fox Loader laden" hidden><svg class="i" style="color:var(--accent)"><use href="#i-down"/></svg></button>
+    <button class="ib extb" id="extb" data-act="extbtn" aria-label="Erweiterung öffnen" hidden></button>
     <button class="ib" id="mic" data-act="voice" aria-label="Sprachsuche" hidden><svg class="i"><use href="#i-mic"/></svg></button>
     <button class="ib" id="rl" data-act="reload" aria-label="Neu laden"></button>
   </div>
@@ -527,6 +537,7 @@ function renderTop(){
   $('#rl').classList.toggle('auto',!!(t&&t.autoRl));
   $('#mic').hidden=!editing||!K;
   if(editing){$('#rl').hidden=true;$('#flb').hidden=true;}
+  renderExtBtn();
   var p=$('#prog');p.classList.toggle('off',!t||!t.loading);p.firstElementChild.style.width=(t&&t.loading?Math.max(6,t.progress):0)+'%';
   $('#bBack').disabled=!t||!(t.back);
   $('#bFwd').disabled=!t||!(t.fwd);
@@ -600,7 +611,7 @@ function menuSheet(){
     b('offsave','offline','Offline speichern',false,!/^https?:/.test(cu))+b('offlist','offline','Offline-Seiten')+b('shot','shot','Ganze Seite als Bild',false,!cu)+
     b('media','play','Video-Steuerung',mediaOpen,!cu)+b('autorl','timer',T&&T.autoRl?'Neu laden alle '+rlLabel(T.autoRl):'Automatisch neu laden',!!(T&&T.autoRl),!cu)+b('src','code','Quelltext',false,!/^https?:/.test(cu))+
     b('addrfill','pin','Adresse einsetzen',false,!cu)+
-    b('qr','qr','QR-Code scannen')+b('pwgen','key','Passwort erzeugen')+b('uslist','code','Userscripts')+b('quit','power','Beenden')+
+    b('qr','qr','QR-Code scannen')+b('pwgen','key','Passwort erzeugen')+b('uslist','code','Userscripts')+b('extlist','ext','Erweiterungen')+b('quit','power','Beenden')+
     '</div><button class="btn wide" data-act="settings">'+ic('gear')+' Einstellungen</button>');
 }
 var bmFolder='',bmQ='',histQ='';
@@ -1590,6 +1601,7 @@ document.addEventListener('input',function(e){
 });
 document.addEventListener('change',function(e){
   var el=e.target;if(!el||!el.files||!el.files[0])return;
+  if(el.id==='ext_f'){extInstallFile(el.files[0]);el.value='';return;}
   if(el.id==='pw_f'){var r=new FileReader();r.onload=function(){importPwCsv(String(r.result||''));};r.onerror=function(){toast('Die Datei lässt sich nicht lesen.');};r.readAsText(el.files[0]);}
   else if(el.id==='bg_f'){
     var fr=new FileReader();fr.onload=function(){var img=new Image();img.onload=function(){
@@ -1908,6 +1920,23 @@ document.addEventListener('click',async function(e){
     case 'share':if(K&&T)K.share({url:cleanU(T.url),title:T.title});closeSheet();break;
     case 'copyurl':if(K&&T)K.copy({text:cleanU(T.url)}).then(function(){toast('Link kopiert.');});closeSheet();break;
     case 'settings':settingsSheet();break;
+    case 'extlist':extSheet();break;
+    case 'extbtn':{var on=exts.filter(function(x){return x.on;});if(on.length===1&&on[0].popup){if(K)K.extPopup({id:on[0].id});}else extSheet();break;}
+    case 'extopen':closeSheet();if(K)K.extPopup({id:b.dataset.k});break;
+    case 'exttog':break;
+    case 'extmenu':if(K)K.extMenu({id:b.dataset.k,menu:u}).then(function(){toast('Ausgeführt.');setTimeout(extRefresh,600);});break;
+    case 'extcmd':if(K)K.extCommand({id:b.dataset.k,name:u}).then(function(){toast('Ausgeführt.');setTimeout(extRefresh,600);});break;
+    case 'extproxyoff':if(K)K.extProxyOff().then(function(){setTimeout(extRefresh,300);});break;
+    case 'extpcsave':{var k=b.dataset.k,h=($('#extpc_'+k)||{}).value||'',sh=parseInt(($('#extsh_'+k)||{}).value,10);if(isNaN(sh))sh=100;
+      h=h.trim().replace(/^https?:\/\//,'').replace(/\/.*$/,'').replace(/:\d+$/,'');
+      if(h&&!/^[a-z0-9.\-\[\]:]+$/i.test(h)){toast('Bitte nur die Adresse eintragen, z. B. 192.168.178.20');break;}
+      if(K)await K.extPc({id:k,host:h,shift:sh});toast(h?'Gespeichert. Die Erweiterung verbindet sich jetzt mit '+h+'.':'PC-Verbindung ausgeschaltet.');await extLoad();break;}
+    case 'extlog':extLogSheet(b.dataset.k);break;
+    case 'extlogcopy':if(K)K.copy({text:extLogTxt}).then(function(){toast('Protokoll kopiert.');});break;
+    case 'extre':if(K)await K.extReload({id:b.dataset.k});toast('Neu gestartet.');setTimeout(extRefresh,800);break;
+    case 'extdel':{var x=exts.filter(function(y){return y.id===b.dataset.k;})[0];if(!x)break;
+      if(!confirm('„'+x.name+'“ entfernen? Gespeicherte Daten der Erweiterung gehen verloren.'))break;
+      if(K)await K.extRemove({id:x.id});toast('Entfernt.');await extLoad();extSheet();break;}
     case 'eng':set.engine=b.dataset.k;saveSet();settingsSheet();break;
     case 'theme':set.theme=b.dataset.k;saveSet();applyTheme();settingsSheet();break;
     case 'hostsupd':
@@ -2037,8 +2066,9 @@ listen('icon',function(e){
 });
 listen('opened',async function(e){
   var from=byN[e.from];
-  var t=mkTab({nid:e.id,url:'',incognito:!!e.incognito,from:from?from.id:0,desktop:from?from.desktop:false});
+  var t=mkTab({nid:e.id,url:e.url||'',incognito:!!e.incognito,from:from?from.id:0,desktop:from?from.desktop:false});
   byN[e.id]=t;
+  if(e.bg){renderTop();saveTabs();if(tabsOpen)renderTabs();return;}
   if(K)await K.select({id:e.id});
   T=t;tabsOpen=false;closeSheetNoSync();renderAll();saveTabs();await syncNative();
 });
@@ -2086,6 +2116,69 @@ listen('back',async function(){
   if(K)K.exit();
 });
 
+
+/* ================= Erweiterungen (Chrome, Manifest V3) ================= */
+var exts=[],extBadges={},extLogTxt='';
+async function extLoad(){if(!K||!K.extList)return;try{var r=await K.extList();exts=(r&&r.list)||[];}catch(e){exts=[];}renderExtBtn();}
+function extBadge(x){var n=T&&T.nid,b=extBadges[x.id+'|'+n];if(b===undefined)b=extBadges[x.id+'|-1'];return b||{text:x.badge||'',color:x.badgeColor||'#666'};}
+function renderExtBtn(){
+  var el=$('#extb');if(!el)return;
+  var on=exts.filter(function(x){return x.on;});
+  el.hidden=!on.length||editing||!T||isBlank(T);
+  if(el.hidden)return;
+  var x=on[0],bd=extBadge(x);
+  el.innerHTML=(x.icon?'<img alt="" src="'+x.icon+'">':ic('ext'))+(bd.text?'<span class="bd" style="background:'+esc(bd.color||'#666')+'">'+esc(bd.text)+'</span>':'');
+  el.setAttribute('aria-label',on.length>1?'Erweiterungen':(x.title||x.name));
+}
+async function extRefresh(){await extLoad();if(sheetOpen&&$('#extsheet'))extSheet();}
+function extSheet(){
+  openSheet('<h3 id="extsheet">Erweiterungen</h3><p class="hint">Chrome-Erweiterungen (Manifest V3) als ZIP laden. Sie laufen hier ohne Chrome – nicht jede Funktion klappt auf dem Handy.</p>'+
+    exts.map(function(x){
+      var bd=extBadge(x),menus=(x.menus||[]).filter(function(m){return m.visible!==false&&m.title&&(m.contexts||[]).some(function(c){return c==='action'||c==='all'||c==='browser_action';});});
+      return '<div class="extcard"><div class="exthead">'+(x.icon?'<img alt="" src="'+x.icon+'">':'<span class="ph">'+ic('ext')+'</span>')+
+        '<div><b>'+esc(x.name)+'</b><small>Version '+esc(x.version||'?')+' · '+(x.on?(x.running?'läuft':'startet …'):'aus')+(bd.text?' · Symbol: '+esc(bd.text):'')+(x.proxy?' · Proxy aktiv':'')+'</small></div>'+
+        '<input type="checkbox" class="sw" id="exttog_'+x.id+'" data-k="'+x.id+'"'+(x.on?' checked':'')+' aria-label="An oder aus"></div>'+
+        (x.on&&x.popup?'<button class="btn pri wide" data-act="extopen" data-k="'+x.id+'">'+ic('ext')+' Öffnen</button>':'')+
+        (x.on?menus.map(function(m){return '<button class="btn wide" data-act="extmenu" data-k="'+x.id+'" data-u="'+esc(m.id)+'">'+esc(m.title)+'</button>';}).join(''):'')+
+        (x.on?(x.commands||[]).map(function(c){return '<button class="btn wide" data-act="extcmd" data-k="'+x.id+'" data-u="'+esc(c.name)+'">'+esc(c.desc||c.name)+'</button>';}).join(''):'')+
+        (x.proxy&&!menus.length&&!(x.commands||[]).length?'<button class="btn wide" data-act="extproxyoff">Proxy sofort ausschalten</button>':'')+
+        '<div class="srow" style="padding:10px 0 0;background:none"><b>Verbindung zur App auf dem PC</b><small>Für Erweiterungen, die mit einem Programm auf dem Rechner reden (z. B. ProDealz). PC-Adresse aus „ipconfig“, Versatz = weitergeleiteter Port minus Original (Standard 100). Leer lassen = aus.</small>'+
+        '<div class="extpc"><input type="text" class="exh" id="extpc_'+x.id+'" inputmode="decimal" autocapitalize="none" autocomplete="off" placeholder="z. B. 192.168.178.20" value="'+esc(x.pcHost||'')+'" aria-label="PC-Adresse">'+
+        '<input type="text" class="exn" inputmode="numeric" id="extsh_'+x.id+'" value="'+(x.pcShift==null?100:x.pcShift)+'" aria-label="Port-Versatz"><button class="btn" data-act="extpcsave" data-k="'+x.id+'">OK</button></div></div>'+
+        '<div class="extbtns"><button class="btn sm" data-act="extlog" data-k="'+x.id+'">Protokoll</button><button class="btn sm" data-act="extre" data-k="'+x.id+'">Neu starten</button><button class="btn sm" data-act="extdel" data-k="'+x.id+'">'+ic('trash')+' Entfernen</button></div></div>';
+    }).join('')+
+    '<div class="srow"><b>Erweiterung installieren</b><small>ZIP-Datei (oder .crx) der Erweiterung wählen. Ist sie schon installiert, wird sie aktualisiert – ihre Daten bleiben.</small><input type="file" id="ext_f" accept=".zip,.crx,application/zip,application/x-zip-compressed,application/octet-stream" aria-label="ZIP wählen"></div>');
+}
+function extInstallFile(f){
+  if(!K||!K.extInstall){toast('Geht nur in der App.');return;}
+  if(f.size>60*1024*1024){toast('Die Datei ist zu groß.');return;}
+  toast('Installiere …',20000);
+  var r=new FileReader();
+  r.onerror=function(){toast('Die Datei lässt sich nicht lesen.');};
+  r.onload=async function(){
+    var u=new Uint8Array(r.result),start=0;
+    if(u[0]===0x43&&u[1]===0x72&&u[2]===0x32&&u[3]===0x34){for(var i=4;i<u.length-3;i++){if(u[i]===0x50&&u[i+1]===0x4b&&u[i+2]===3&&u[i+3]===4){start=i;break;}}}
+    if(start)u=u.subarray(start);
+    var bin='',CH=0x8000;for(var j=0;j<u.length;j+=CH)bin+=String.fromCharCode.apply(null,u.subarray(j,j+CH));
+    try{await K.extInstall({data:btoa(bin)});toast('Erweiterung installiert.');await extLoad();extSheet();}
+    catch(e){toast('Installation fehlgeschlagen: '+errText(e),6000);}
+  };
+  r.readAsArrayBuffer(f);
+}
+async function extLogSheet(id){
+  var x=exts.filter(function(y){return y.id===id;})[0];if(!x||!K)return;
+  var r=await K.extLog({id:id});extLogTxt=(r&&r.text)||'';
+  openSheet('<h3>Protokoll · '+esc(x.name)+'</h3><p class="hint">Meldungen der Erweiterung. Bei Problemen kopieren und mitschicken.</p><pre class="extlog">'+(extLogTxt?esc(extLogTxt):'Noch keine Meldungen.')+'</pre>'+
+    '<div class="extbtns"><button class="btn" data-act="extlogcopy">'+ic('copy')+' Kopieren</button><button class="btn" data-act="extlog" data-k="'+id+'">'+ic('refresh')+' Aktualisieren</button><button class="btn" data-act="extlist">Zurück</button></div>');
+  var pre=document.querySelector('.extlog');if(pre)pre.scrollTop=pre.scrollHeight;
+}
+document.addEventListener('change',async function(e){
+  var el=e.target;if(!el||!el.id||el.id.indexOf('exttog_')!==0||!K)return;
+  await K.extToggle({id:el.dataset.k,on:el.checked});toast(el.checked?'Eingeschaltet.':'Ausgeschaltet.');await extLoad();
+});
+listen('extBadge',function(e){extBadges[e.id+'|'+e.tab]={text:e.text||'',color:e.color||'#666'};renderExtBtn();});
+listen('extProxy',function(e){toast(e&&e.on?'Proxy aktiv: '+(e.desc||''):'Proxy aus.',4000);var x=exts.filter(function(y){return y.on;});x.forEach(function(y){y.proxy=!!(e&&e.on);});});
+listen('extSelect',function(e){var t=byN[e.id];if(t&&t!==T)selectTab(t);});
 /* ================= Start ================= */
 (async function init(){
   applyTheme();applyBar();
@@ -2106,6 +2199,7 @@ listen('back',async function(){
   if(isNative()&&set.autoUpd)setTimeout(function(){checkUpdate(false);},4000);
   if(K&&set.filters&&(!set.flTime||Date.now()-set.flTime>7*864e5))setTimeout(function(){loadFilters(!set.flTime);},9000);
   if(K)setTimeout(autoBackup,15000);
+  if(K)setTimeout(extLoad,1600);
   if(K&&scripts.some(function(s){return s.inst;})&&(!set.usUpd||Date.now()-set.usUpd>864e5))setTimeout(function(){usCheckUpd(false);},25000);
 })();
 </script>
