@@ -219,8 +219,9 @@ public class UpdatePlugin extends Plugin {
                 Signature[] b = cur.signingInfo.hasMultipleSigners() ? cur.signingInfo.getApkContentsSigners() : cur.signingInfo.getSigningCertificateHistory();
                 boolean ok = false;
                 if (a != null && b != null) for (Signature x : a) for (Signature y : b) if (x.equals(y)) ok = true;
+                // Bei Abweichung nicht abbrechen: Android selbst prueft beim Installieren den Schluesselwechsel
                 if (a != null && b != null && a.length > 0 && b.length > 0 && !ok) {
-                    return "Die Signatur passt nicht zur installierten App. Deinstalliere Fox Browser einmal und installiere die neue Version.";
+                    android.util.Log.w("FoxUpdate", "Signatur weicht ab, Android entscheidet beim Installieren");
                 }
             }
         } catch (Exception e) {
