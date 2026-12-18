@@ -214,9 +214,12 @@ public class UpdatePlugin extends Plugin {
                 return "Die Datei ist nicht neuer (Version " + codeOf(ai) + ", installiert " + codeOf(cur) + ").";
             }
             if (Build.VERSION.SDK_INT >= 28 && ai.signingInfo != null && cur.signingInfo != null) {
-                Signature[] a = ai.signingInfo.getApkContentsSigners();
-                Signature[] b = cur.signingInfo.getApkContentsSigners();
-                if (a != null && b != null && a.length > 0 && b.length > 0 && !a[0].equals(b[0])) {
+                // Neue Datei darf den Schluessel gewechselt haben, wenn ihre Abstammung den installierten enthaelt
+                Signature[] a = ai.signingInfo.hasMultipleSigners() ? ai.signingInfo.getApkContentsSigners() : ai.signingInfo.getSigningCertificateHistory();
+                Signature[] b = cur.signingInfo.hasMultipleSigners() ? cur.signingInfo.getApkContentsSigners() : cur.signingInfo.getSigningCertificateHistory();
+                boolean ok = false;
+                if (a != null && b != null) for (Signature x : a) for (Signature y : b) if (x.equals(y)) ok = true;
+                if (a != null && b != null && a.length > 0 && b.length > 0 && !ok) {
                     return "Die Signatur passt nicht zur installierten App. Deinstalliere Fox Browser einmal und installiere die neue Version.";
                 }
             }

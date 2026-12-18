@@ -41,7 +41,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
       - name: Änderungen sammeln
         run: |
           prev=$(git describe --tags --abbrev=0 --match 'build-*' HEAD 2>/dev/null || true)
@@ -51,8 +51,36 @@ jobs:
             | sed 's/^/- /' > notes.md || true
           [ -s notes.md ] || echo "- Kleine Verbesserungen und Fehlerbehebungen" > notes.md
           cat notes.md
-      - name: APK umbenennen
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk FoxBrowser.apk
+      - name: APK signieren
+        env:
+          FOX_KEY_PASS: ${{ secrets.FOX_KEY_PASS }}
+        run: |
+          set -e
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          echo "Build-Tools: $BT"
+          "$BT/zipalign" -p -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          base64 -d < <(tr -d ' \n\r' < fox-debug.keystore.b64) > old.jks
+          OLD="--ks old.jks --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android"
+          if [ -n "$FOX_KEY_PASS" ]; then
+            # Neuer geheimer Schluessel; die Abstammung beweist Android, dass er den alten ersetzt
+            base64 -d < <(tr -d ' \n\r' < fox-release.keystore.b64) > new.jks
+            NEW="--ks new.jks --ks-pass env:FOX_KEY_PASS --ks-key-alias fox --key-pass env:FOX_KEY_PASS"
+            "$BT/apksigner" rotate --out fox.lineage --old-signer $OLD --set-rollback false --new-signer $NEW
+            "$BT/apksigner" sign --v4-signing-enabled false $OLD --next-signer $NEW --lineage fox.lineage --rotation-min-sdk-version 28 --out FoxBrowser.apk aligned.apk
+          else
+            echo "::warning::Geheimnis FOX_KEY_PASS fehlt: signiere noch mit dem alten Schluessel"
+            "$BT/apksigner" sign --v4-signing-enabled false $OLD --out FoxBrowser.apk aligned.apk
+            # Probelauf der Schluessel-Umstellung mit einem Wegwerf-Schluessel
+            keytool -genkeypair -alias fox -keyalg RSA -keysize 2048 -validity 100 -storetype PKCS12 -keystore probe.jks -storepass probepass -dname "CN=Probe" >/dev/null 2>&1
+            PR="--ks probe.jks --ks-pass pass:probepass --ks-key-alias fox --key-pass pass:probepass"
+            "$BT/apksigner" rotate --out probe.lineage --old-signer $OLD --set-rollback false --new-signer $PR
+            "$BT/apksigner" sign --v4-signing-enabled false $OLD --next-signer $PR --lineage probe.lineage --rotation-min-sdk-version 28 --out probe.apk aligned.apk
+            echo "--- Probe:"; "$BT/apksigner" verify -v --print-certs probe.apk | grep -v "^WARNING" | head -40
+            "$BT/apksigner" lineage --in probe.lineage --print-certs -v | head -30
+            rm -f probe.apk probe.jks probe.lineage
+          fi
+          rm -f old.jks new.jks
+          echo "--- Ergebnis:"; "$BT/apksigner" verify -v --print-certs FoxBrowser.apk | grep -v "^WARNING" | head -40
       - name: APK veröffentlichen
         uses: softprops/action-gh-release@v2
         with:

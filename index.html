@@ -1297,6 +1297,7 @@ listen('gmTab',function(e){
   if(e.bg){var t=mkTab(o);t.url=e.url;ensureNative(t).then(function(){saveTabs();renderTop();});toast('Tab im Hintergrund geöffnet.');}
   else openTab(e.url,o);
 });
+listen('extAsk',function(e){var f=byN[e.id];if(!f||f!==T)return;var nm=/^intent:/i.test(e.url)?((/package=([\w.]+)/.exec(e.url)||[])[1]||'eine App'):(String(e.url).split(':')[0]+'-Link');toastAct('Diese Seite möchte '+nm+' öffnen.','Öffnen',function(){K.openExternal({url:e.url});},8000);});
 listen('gmNote',function(e){toast((e.title||e.name||'Userscript')+': '+e.text,5000);});
 
 function usEdit(i){
@@ -1865,9 +1866,9 @@ document.addEventListener('click',async function(e){
     case 'pwgen':genSheet();break;
     case 'gennew':genSheet();break;
     case 'genlen':set.pwLen=Math.max(8,Math.min(40,(set.pwLen||16)+(+b.dataset.k)));saveSet();genSheet();break;
-    case 'gencopy':if(K)K.copy({text:genVal});toast('Passwort kopiert.');break;
+    case 'gencopy':if(K)K.copy({text:genVal,secret:true});toast('Passwort kopiert. Es wird nach einer Minute aus der Zwischenablage gelöscht.',4000);break;
     case 'genfill':{if(!K||!T||!T.nid)break;try{var rg=await K.evalJs({id:T.nid,code:GENFILL+JSON.stringify(genVal)+')'});var ng=parseInt(rg&&rg.value,10)||0;
-      if(K.copy)K.copy({text:genVal});closeSheet();toast(ng?'In '+ng+' Feld'+(ng>1?'er':'')+' eingesetzt und kopiert.':'Kein Passwort-Feld gefunden. Das Passwort ist kopiert.',5000);}catch(x){toast('Einsetzen ging nicht.');}break;}
+      if(K.copy)K.copy({text:genVal,secret:true});closeSheet();toast(ng?'In '+ng+' Feld'+(ng>1?'er':'')+' eingesetzt und kopiert.':'Kein Passwort-Feld gefunden. Das Passwort ist kopiert.',5000);}catch(x){toast('Einsetzen ging nicht.');}break;}
     case 'pwexport':{if(!K||!pwList.length)break;if(!confirm('Die CSV-Datei ist NICHT verschlüsselt. Jeder mit Zugriff auf den Download-Ordner kann sie lesen. Trotzdem speichern?'))break;
       var csv='name,url,username,password,note\n'+pwList.map(function(x){return [x.host,'https://'+x.host+'/',x.user||'',x.pass,''].map(csvq).join(',');}).join('\n')+'\n';
       try{var rp=await K.saveFile({name:'Fox-Passwoerter.csv',mime:'text/csv',text:csv});toast('Gespeichert in „Download“: '+rp.name+'. Nach dem Übertragen bitte löschen.',7000);}catch(x){toast('Speichern fehlgeschlagen: '+errText(x).slice(0,60));}break;}
@@ -1953,7 +1954,7 @@ document.addEventListener('click',async function(e){
     case 'pwfill':if(pwState&&T&&T.nid){try{var fr=await K.pwFill({id:T.nid,user:pwState.users[i]});toast(fr&&fr.ok?'Eingefügt.':'Kein Login-Feld gefunden.');}catch(x){toast(errText(x).slice(0,80));}}pwDismiss=pwState?pwState.host+'|'+(T&&T.url):'';pwBar(null);break;
     case 'pwlist':pwSheet();break;
     case 'pwshow':{var el=$('#pwv'+i);if(el)el.textContent=el.textContent.indexOf('•')===0?pwList[i].pass:'••••••••';break;}
-    case 'pwcopy':K.copy({text:pwList[i].pass});toast('Passwort kopiert.');break;
+    case 'pwcopy':K.copy({text:pwList[i].pass,secret:true});toast('Passwort kopiert. Es wird nach einer Minute aus der Zwischenablage gelöscht.',4000);break;
     case 'pwdel':if(confirm('Passwort für '+pwList[i].host+' löschen?')){await K.pwDelete({host:pwList[i].host,user:pwList[i].user});pwList.splice(i,1);pwSheetRefresh();}break;
     case 'pwnevdel':await K.pwDelete({host:pwNeverL[i],never:true});pwNeverL.splice(i,1);pwSheetRefresh();break;
     case 'backup':backupSheet();break;

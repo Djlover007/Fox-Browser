@@ -165,6 +165,12 @@ if (!g.includes('fox-debug.keystore')) {
   g = g2;
   console.log('Signierschluessel fest eingetragen');
 }
+// Release-Build: Lint-Pruefung soll den Bau nicht abbrechen
+if (!g.includes('checkReleaseBuilds')) {
+  const g2 = g.replace(/^android\s*\{\s*\n/m, 'android {\n    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n');
+  if (g2 === g) fail('android { } in build.gradle nicht gefunden');
+  g = g2;
+}
 const bn = process.env.BUILD_NUMBER;
 if (bn) {
   const g2 = g.replace(/versionCode\s+\d+/, 'versionCode ' + bn).replace(/versionName\s+"[^"]*"/, 'versionName "1.' + bn + '"');

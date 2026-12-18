@@ -218,6 +218,7 @@ public class KiwiPlugin extends Plugin {
         String origUa;
         volatile boolean compat;
         final List<JSONObject> gmMenu = new ArrayList<>();
+        volatile long userNavAt;
     }
 
     private FrameLayout box;
@@ -1900,6 +1901,15 @@ public class KiwiPlugin extends Plugin {
         });
     }
 
+    @PluginMethod
+    public void openExternal(final PluginCall call) {
+        final String u = call.getString("url", "");
+        ui(() -> {
+            if (!u.toLowerCase(Locale.ROOT).matches("^(javascript|file|content|data|blob|about):.*")) externalIntent(u);
+            call.resolve();
+        });
+    }
+
     private void externalIntent(String u) {
         try {
             Intent i;
@@ -1908,6 +1918,9 @@ public class KiwiPlugin extends Plugin {
                 i.addCategory(Intent.CATEGORY_BROWSABLE);
                 i.setComponent(null);
                 i.setSelector(null);
+                i.setFlags(i.getFlags() & ~(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
+                i.setClipData(null);
             } else {
                 i = new Intent(Intent.ACTION_VIEW, Uri.parse(u));
             }
@@ -1945,6 +1958,38 @@ public class KiwiPlugin extends Plugin {
         if (h == null) return true;
         return h.equals("localhost") || h.endsWith(".localhost") || h.startsWith("127.") || h.startsWith("10.") || h.startsWith("192.168.") || h.endsWith(".local")
             || h.matches("^172\\.(1[6-9]|2\\d|3[01])\\..*");
+    }
+
+    private static final String[] SHARED_SUFFIX = {"github.io", "gitlab.io", "myshopify.com", "blogspot.com", "herokuapp.com", "netlify.app",
+        "vercel.app", "pages.dev", "workers.dev", "web.app", "firebaseapp.com", "appspot.com", "azurewebsites.net", "cloudfront.net",
+        "wordpress.com", "wixsite.com", "glitch.me", "onrender.com", "fly.dev", "s3.amazonaws.com", "amazonaws.com", "translate.goog",
+        "ngrok.io", "ngrok-free.app", "repl.co", "weebly.com", "tumblr.com", "substack.com", "neocities.org", "sharepoint.com",
+        "my.salesforce.com", "googleusercontent.com", "github.dev", "codeberg.page", "jimdosite.com", "webflow.io", "framer.app"};
+
+    /** Registrierbare Domain ("example.co.uk", "alice.github.io"), damit fremde Kunden gemeinsamer Anbieter nicht als gleiche Seite gelten. */
+    static String regDomain(String h) {
+        if (h == null) return "";
+        h = h.toLowerCase(Locale.ROOT);
+        if (h.matches("^[\\d.]+$") || h.indexOf(':') >= 0) return h;
+        for (String sfx : SHARED_SUFFIX) {
+            if (h.equals(sfx)) return "";
+            if (h.endsWith("." + sfx)) {
+                String rest = h.substring(0, h.length() - sfx.length() - 1);
+                int i = rest.lastIndexOf('.');
+                return (i < 0 ? rest : rest.substring(i + 1)) + "." + sfx;
+            }
+        }
+        String[] p = h.split("\\.");
+        if (p.length < 2) return h;
+        int n = 2;
+        String sld = p[p.length - 2];
+        if (p[p.length - 1].length() == 2 && p.length >= 3
+            && (sld.length() <= 3 || sld.equals("gov") || sld.equals("ac") || sld.equals("com") || sld.equals("net") || sld.equals("org") || sld.equals("edu")))
+            n = 3;
+        if (p.length < n) return "";
+        StringBuilder b = new StringBuilder();
+        for (int i = p.length - n; i < p.length; i++) b.append(i > p.length - n ? "." : "").append(p[i]);
+        return b.toString();
     }
 
     private static String baseDomain(String h) {
@@ -2037,10 +2082,10 @@ public class KiwiPlugin extends Plugin {
         sb.append("try{var UQ='input[type=email],input[type=text],input[type=tel],input:not([type])';");
         sb.append("function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0}");
         sb.append("document.addEventListener('change',function(e){var i=e.target;if(i&&i.matches&&i.matches(UQ)&&i.value&&/user|mail|login|name|kunde|konto|account/i.test((i.name||'')+(i.id||'')+(i.autocomplete||'')+(i.type||''))){try{sessionStorage.__foxU=i.value}catch(x){}}},true);");
-        sb.append("function grab(f){try{if(typeof FoxPw==='undefined')return;var ps=[].slice.call((f&&f.querySelectorAll?f:document).querySelectorAll('input[type=password]')).filter(function(i){return i.value});");
+        sb.append("function grab(f){try{if(window.top!==window)return;var ps=[].slice.call((f&&f.querySelectorAll?f:document).querySelectorAll('input[type=password]')).filter(function(i){return i.value});");
         sb.append("if(!ps.length){var uu=[].slice.call(document.querySelectorAll(UQ)).filter(function(c){return c.value&&vis(c)});if(uu.length){try{sessionStorage.__foxU=uu[uu.length-1].value}catch(x){}}return}");
         sb.append("var p=ps[0],u=null;[].slice.call(document.querySelectorAll(UQ)).forEach(function(c){if(c.value&&(c.compareDocumentPosition(p)&4))u=c});");
-        sb.append("var uv=u?u.value:'';if(!uv){try{uv=sessionStorage.__foxU||''}catch(x){}}FoxPw.offer(uv,p.value)}catch(e){}}");
+        sb.append("var uv=u?u.value:'';if(!uv){try{uv=sessionStorage.__foxU||''}catch(x){}}if(window.top===window&&typeof FoxSave!=='undefined')FoxSave.postMessage(JSON.stringify({u:String(uv),p:String(p.value)}))}catch(e){}}");
         sb.append("document.addEventListener('submit',function(e){grab(e.target)},true);");
         sb.append("document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button,input[type=submit],[role=button],a');if(!b)return;");
         sb.append("var t=((b.innerText||b.value||'')+' '+(b.type||'')+' '+(b.id||'')).toLowerCase();");
@@ -2420,8 +2465,7 @@ public class KiwiPlugin extends Plugin {
             this.t = t;
         }
 
-        @JavascriptInterface
-        public void offer(final String user, final String pass) {
+        void offer(final String user, final String pass) {
             if (pass == null || pass.isEmpty() || pass.length() > 500 || t.incognito || !pwOffer) return;
             main.post(() -> {
                 String host = pwHost(t.wv.getUrl() == null ? t.url : t.wv.getUrl());
@@ -2519,7 +2563,8 @@ public class KiwiPlugin extends Plugin {
                 call.reject("Kein Eintrag für diese Seite");
                 return;
             }
-            String js = "(function(u,p){function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0}"
+            String js = "(function(u,p,H){var lh=location.hostname.toLowerCase().replace(/^www\\./,'');if(lh!==H&&lh.slice(-H.length-1)!=='.'+H&&H.slice(-lh.length-1)!=='.'+lh)return false;"
+                + "function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0}"
                 + "function setv(el,v){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(el,v);"
                 + "el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))}"
                 + "var pw=[].slice.call(document.querySelectorAll('input[type=password]')).filter(vis)[0];"
@@ -2527,12 +2572,12 @@ public class KiwiPlugin extends Plugin {
                 + "var us=null;if(pw){cs.forEach(function(c){if(c.compareDocumentPosition(pw)&4)us=c})}"
                 + "else{us=cs.filter(function(c){return /user|mail|login|name|kunde|konto|account/i.test((c.name||'')+(c.id||'')+(c.autocomplete||'')+c.type)})[0]||null}"
                 + "if(us&&u)setv(us,u);if(pw)setv(pw,p);return !!(pw||us)})("
-                + JSONObject.quote(hit.optString("user")) + "," + JSONObject.quote(hit.optString("pass")) + ")";
+                + JSONObject.quote(hit.optString("user")) + "," + JSONObject.quote(hit.optString("pass")) + "," + JSONObject.quote(host.toLowerCase(Locale.ROOT)) + ")";
             final JSONObject cred = hit;
             t.wv.evaluateJavascript(js, v -> {
                 boolean ok = "true".equals(v);
                 if (!ok && t.fillProxy != null && !t.fillHost.isEmpty()
-                    && (hostMatch(t.fillHost, cred.optString("host")) || baseDomain(t.fillHost).equals(baseDomain(pwHost(t.url))))) {
+                    && (hostMatch(t.fillHost, cred.optString("host")) || (!regDomain(t.fillHost).isEmpty() && regDomain(t.fillHost).equals(regDomain(pwHost(t.url)))))) {
                     try {
                         JSONObject m = new JSONObject();
                         m.put("u", cred.optString("user"));
@@ -2676,6 +2721,7 @@ public class KiwiPlugin extends Plugin {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String u = r.getUrl().toString();
+                if (r.isForMainFrame() && r.hasGesture()) t.userNavAt = System.currentTimeMillis();
                 String sc = r.getUrl().getScheme();
                 if (sc == null) return false;
                 if (sc.equals("foxhttp")) {
@@ -2703,7 +2749,13 @@ public class KiwiPlugin extends Plugin {
                     return true;
                 }
                 if (sc.equals("http") || sc.equals("https") || sc.equals("about") || sc.equals("blob") || sc.equals("data")) return false;
-                if (r.isForMainFrame() || r.hasGesture()) externalIntent(u);
+                if (r.hasGesture() || (r.isForMainFrame() && r.isRedirect() && System.currentTimeMillis() - t.userNavAt < 15000)) externalIntent(u);
+                else if (r.isForMainFrame()) {
+                    JSObject o = new JSObject();
+                    o.put("id", t.id);
+                    o.put("url", u);
+                    notifyListeners("extAsk", o);
+                }
                 return true;
             }
 
@@ -3124,6 +3176,19 @@ public class KiwiPlugin extends Plugin {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 Set<String> all = new HashSet<>();
                 all.add("*");
+                final FoxPw fpw = new FoxPw(t);
+                WebViewCompat.addWebMessageListener(wv, "FoxSave", all, (view, message, sourceOrigin, isMainFrame, replyProxy) -> {
+                    try {
+                        if (!isMainFrame || sourceOrigin == null || message.getData() == null || message.getData().length() > 3000) return;
+                        String oh = sourceOrigin.getHost() == null ? "" : sourceOrigin.getHost().toLowerCase(Locale.ROOT);
+                        String ph = Uri.parse(t.wv.getUrl() == null ? t.url : t.wv.getUrl()).getHost();
+                        if (ph == null || !oh.equals(ph.toLowerCase(Locale.ROOT))) return;
+                        JSONObject m = new JSONObject(message.getData());
+                        fpw.offer(m.optString("u"), m.optString("p"));
+                    } catch (Throwable e) {
+                        // kaputte Nachricht
+                    }
+                });
                 WebViewCompat.addWebMessageListener(wv, "FoxGM", all, (view, message, sourceOrigin, isMainFrame, replyProxy) ->
                     gmMessage(t, message.getData(), isMainFrame, sourceOrigin == null ? null : sourceOrigin.getHost(), replyProxy));
                 WebViewCompat.addWebMessageListener(wv, "FoxFill", all, (view, message, sourceOrigin, isMainFrame, replyProxy) -> {
@@ -3555,6 +3620,7 @@ public class KiwiPlugin extends Plugin {
                     }
                     t.wv.getSettings().setAllowFileAccess(true);
                 }
+                t.userNavAt = System.currentTimeMillis();
                 t.url = url;
                 t.wv.loadUrl(url, prepLoad(t, url));
             }
@@ -4655,10 +4721,30 @@ public class KiwiPlugin extends Plugin {
     @PluginMethod
     public void copy(final PluginCall call) {
         final String text = call.getString("text", "");
+        final boolean secret = Boolean.TRUE.equals(call.getBoolean("secret", false));
         ui(() -> {
             try {
-                ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(ClipData.newPlainText("Fox Browser", text));
+                final ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                ClipData cd = ClipData.newPlainText(secret ? "Passwort" : "Fox Browser", text);
+                if (secret) {
+                    android.os.PersistableBundle ex = new android.os.PersistableBundle();
+                    ex.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                    cd.getDescription().setExtras(ex);
+                }
+                cm.setPrimaryClip(cd);
+                if (secret) {
+                    main.postDelayed(() -> {
+                        try {
+                            ClipData c = cm.getPrimaryClip();
+                            if (c != null && c.getItemCount() > 0 && c.getItemAt(0).getText() != null && text.contentEquals(c.getItemAt(0).getText())) {
+                                if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip();
+                                else cm.setPrimaryClip(ClipData.newPlainText("", ""));
+                            }
+                        } catch (Throwable e) {
+                            // Zwischenablage nicht lesbar (App im Hintergrund): dann bleibt es
+                        }
+                    }, 60000);
+                }
                 call.resolve();
             } catch (Throwable e) {
                 call.reject(String.valueOf(e.getMessage()));
