@@ -23,7 +23,7 @@ const pkg = (fs.readFileSync(generated, 'utf8').match(/^\s*package\s+([\w.]+)\s*
 if (!pkg) fail('Paketname nicht lesbar');
 console.log('Android-Paket: ' + pkg);
 
-for (const f of ['MainActivity.java', 'KiwiPlugin.java', 'UpdatePlugin.java', 'FoxFilters.java', 'FoxMediaService.java', 'FoxExt.java']) {
+for (const f of ['MainActivity.java', 'KiwiPlugin.java', 'UpdatePlugin.java', 'FoxFilters.java', 'FoxMediaService.java', 'FoxExt.java', 'FoxWidget.java']) {
   const src = fs.readFileSync(f, 'utf8').replace(/^\s*package\s+[\w.]+\s*;/m, 'package ' + pkg + ';');
   fs.writeFileSync(path.join(dir, f), src);
   console.log('kopiert: ' + f);
@@ -135,6 +135,15 @@ if (!xml.includes('FoxMediaService')) {
     '    <service android:name=".FoxMediaService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>');
   console.log('Wiedergabe-Dienst eingetragen');
 }
+// Such-Widget fuer den Startbildschirm
+if (!xml.includes('FoxWidget')) {
+  xml = xml.replace('</application>',
+    '    <receiver android:name=".FoxWidget" android:label="Fox Suche" android:exported="false">\n' +
+    '        <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>\n' +
+    '        <meta-data android:name="android.appwidget.provider" android:resource="@xml/fox_widget_info" />\n' +
+    '    </receiver>\n    </application>');
+  console.log('Such-Widget eingetragen');
+}
 if (!xml.includes('usesCleartextTraffic')) xml = xml.replace('<application', '<application\n        android:usesCleartextTraffic="true"');
 if (!xml.includes('requestLegacyExternalStorage')) xml = xml.replace('<application', '<application\n        android:requestLegacyExternalStorage="true"');
 fs.writeFileSync(manifest, xml);
@@ -164,6 +173,12 @@ if (!g.includes('fox-debug.keystore')) {
   if (g2 === g) fail('android { } in build.gradle nicht gefunden');
   g = g2;
   console.log('Signierschluessel fest eingetragen');
+}
+// QR-Codes erzeugen (Seite als QR-Code)
+if (!g.includes('com.google.zxing:core')) {
+  const g2 = g.replace(/^dependencies\s*\{\s*\n/m, "dependencies {\n    implementation 'com.google.zxing:core:3.5.3'\n");
+  if (g2 === g) fail('dependencies { } in build.gradle nicht gefunden');
+  g = g2;
 }
 // Release-Build: Lint-Pruefung soll den Bau nicht abbrechen
 if (!g.includes('checkReleaseBuilds')) {
@@ -211,4 +226,28 @@ const adaptive =
 fs.mkdirSync(path.join(res, 'mipmap-anydpi-v26'), { recursive: true });
 fs.writeFileSync(path.join(res, 'mipmap-anydpi-v26', 'ic_launcher.xml'), adaptive);
 fs.writeFileSync(path.join(res, 'mipmap-anydpi-v26', 'ic_launcher_round.xml'), adaptive);
+// ---- Such-Widget: Layout, Hintergrund, Symbole ----
+const wr = (d, f, c) => { fs.mkdirSync(path.join(res, d), { recursive: true }); fs.writeFileSync(path.join(res, d, f), c); };
+const AX = 'xmlns:android="http://schemas.android.com/apk/res/android"';
+wr('xml', 'fox_widget_info.xml', '<?xml version="1.0" encoding="utf-8"?>\n<appwidget-provider ' + AX +
+  ' android:minWidth="250dp" android:minHeight="40dp" android:targetCellWidth="4" android:targetCellHeight="1"' +
+  ' android:resizeMode="horizontal" android:widgetCategory="home_screen" android:initialLayout="@layout/fox_widget"' +
+  ' android:previewLayout="@layout/fox_widget" android:updatePeriodMillis="0" />\n');
+wr('drawable', 'fox_widget_bg.xml', '<?xml version="1.0" encoding="utf-8"?>\n<shape ' + AX + ' android:shape="rectangle">' +
+  '<solid android:color="#F21C1C22"/><corners android:radius="28dp"/><stroke android:width="1dp" android:color="#33FF8A1F"/></shape>\n');
+const vec = (p) => '<?xml version="1.0" encoding="utf-8"?>\n<vector ' + AX + ' android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">' +
+  '<path android:fillColor="#FFDDDDDD" android:pathData="' + p + '"/></vector>\n';
+wr('drawable', 'fox_w_search.xml', vec('M15.5,14h-0.79l-0.28,-0.27A6.47,6.47 0,0 0,16 9.5,6.5 6.5,0 1,0 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z'));
+wr('drawable', 'fox_w_mic.xml', vec('M12,14c1.66,0 3,-1.34 3,-3V5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3zM17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11H5c0,3.41 2.72,6.23 6,6.72V21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72h-1.7z'));
+wr('drawable', 'fox_w_qr.xml', vec('M3,11h8V3H3v8zm2,-6h4v4H5V5zM3,21h8v-8H3v8zm2,-6h4v4H5v-4zM13,3v8h8V3h-8zm6,6h-4V5h4v4zM19,19h2v2h-2zM13,13h2v2h-2zM15,15h2v2h-2zM13,17h2v2h-2zM15,19h2v2h-2zM17,17h2v2h-2zM17,13h2v2h-2zM19,15h2v2h-2z'));
+wr('layout', 'fox_widget.xml', '<?xml version="1.0" encoding="utf-8"?>\n' +
+  '<LinearLayout ' + AX + ' android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal"' +
+  ' android:gravity="center_vertical" android:background="@drawable/fox_widget_bg" android:paddingStart="10dp" android:paddingEnd="6dp">\n' +
+  '  <LinearLayout android:id="@+id/fox_w_bar" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical">\n' +
+  '    <ImageView android:layout_width="28dp" android:layout_height="28dp" android:src="@mipmap/ic_launcher" android:contentDescription="Fox" />\n' +
+  '    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:text="Suchen oder Adresse eingeben" android:textColor="#FFAAAAAA" android:textSize="15sp" android:singleLine="true" />\n' +
+  '  </LinearLayout>\n' +
+  '  <ImageView android:id="@+id/fox_w_mic" android:layout_width="44dp" android:layout_height="44dp" android:padding="10dp" android:src="@drawable/fox_w_mic" android:contentDescription="Sprachsuche" />\n' +
+  '  <ImageView android:id="@+id/fox_w_qr" android:layout_width="44dp" android:layout_height="44dp" android:padding="10dp" android:src="@drawable/fox_w_qr" android:contentDescription="QR-Code scannen" />\n' +
+  '</LinearLayout>\n');
 console.log('OK: Fox Browser eingerichtet');
