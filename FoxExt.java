@@ -106,6 +106,10 @@ public class FoxExt {
     }
 
     private final Map<Integer, Pend> pend = new HashMap<>();
+    // Antwort-Kanaele der Tabs: Nachrichten dorthin gehen nur verpackt mit dem Schluessel des Tabs
+    private final java.util.WeakHashMap<JavaScriptReplyProxy, Integer> tabOfProxy = new java.util.WeakHashMap<>();
+    // Was Content-Scripts duerfen (wie in Chrome): Nachrichten und Speicher, sonst nichts
+    private static final Set<String> CONTENT_OPS = new HashSet<>(java.util.Arrays.asList("hello", "send", "resp", "storage"));
 
     static class CS {
         List<String> matches = new ArrayList<>(), exclude = new ArrayList<>(), js = new ArrayList<>(), css = new ArrayList<>();
@@ -611,7 +615,37 @@ public class FoxExt {
 
     // ---------------------------------------------------------------- Dateien der Erweiterung ausliefern
 
-    /** Fuer Tabs, Hintergrund und Popup: alles unter http://<id>.localhost/ kommt aus dem Erweiterungsordner. */
+    /** Aufruf aus normalen Tabs: Webseiten bekommen nur, was die Erweiterung freigibt (web_accessible_resources). */
+    WebResourceResponse serveTab(Uri u) {
+        if (u == null || u.getHost() == null || !u.getHost().endsWith(SUFFIX)) return null;
+        String id = u.getHost().substring(0, u.getHost().length() - SUFFIX.length());
+        Ext e = exts.get(id);
+        String p = u.getPath() == null ? "/" : Uri.decode(u.getPath()).replaceAll("^/+", "");
+        if (e == null || !e.enabled || p.startsWith("__fox/") || !webAccessible(e, p)) {
+            return resp(404, "text/plain", "Nicht gefunden".getBytes(StandardCharsets.UTF_8));
+        }
+        return serve(u);
+    }
+
+    private static boolean webAccessible(Ext e, String path) {
+        JSONArray a = e.manifest.optJSONArray("web_accessible_resources");
+        if (a == null) return false;
+        List<String> globs = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            Object o = a.opt(i);
+            if (o instanceof String) globs.add((String) o);
+            else if (o instanceof JSONObject) addAll(globs, ((JSONObject) o).optJSONArray("resources"));
+        }
+        for (String g : globs) {
+            g = g.replaceAll("^/+", "");
+            StringBuilder re = new StringBuilder("^");
+            for (char c : g.toCharArray()) re.append(c == '*' ? ".*" : Pattern.quote(String.valueOf(c)));
+            if (path.matches(re.append("$").toString())) return true;
+        }
+        return false;
+    }
+
+    /** Fuer Hintergrund und Popup: alles unter http://<id>.localhost/ kommt aus dem Erweiterungsordner. */
     WebResourceResponse serve(Uri u) {
         try {
             if (u == null || u.getHost() == null || !u.getHost().endsWith(SUFFIX)) return null;
@@ -677,6 +711,7 @@ public class FoxExt {
             c.put("k", key);
             c.put("manifest", e.manifest);
             c.put("pc", pcCfg(e));
+            if ("content".equals(kind)) c.put("ch", KiwiPlugin.EXT_CH);
         } catch (Throwable x) {
             // egal
         }
@@ -730,7 +765,10 @@ public class FoxExt {
                     if (e == null || !e.enabled) return;
                     String k = e.tabKey.get(t.id);
                     if (k == null || !k.equals(o.optString("k"))) return;
-                    onMsg(e, "content", t.id, d, reply);
+                    synchronized (tabOfProxy) {
+                        tabOfProxy.put(reply, t.id);
+                    }
+                    onMsg(e, "content", t.id, o.has("p") ? o.getString("p") : d, reply);
                 } catch (Throwable x) {
                     // unlesbar: weg damit
                 }
@@ -870,7 +908,7 @@ public class FoxExt {
                 + "try{\n" + js + "\n}catch(e){console.error('[" + e.name.replace("'", "") + "]',e);}\n";
         }
         String guard = "__foxx_" + e.id + "_" + n;
-        return "(function(){var W=window;if(W['" + guard + "']||!W.FoxExt)return;W['" + guard + "']=1;\n"
+        return "(function(){var W=window;if(W['" + guard + "']||!(W['" + KiwiPlugin.EXT_CH + "']||W.FoxExt))return;W['" + guard + "']=1;\n"
             + shim() + "\nvar chrome=__foxExtApi(" + cfg(e, "content", key) + "),browser=undefined;\n"
             + s.code + "})();";
     }
@@ -937,6 +975,11 @@ public class FoxExt {
         if (!"content".equals(kind) && !e.key.equals(m.optString("k"))) return;
         String op = m.optString("op");
         long cb = m.optLong("cb", 0);
+        if ("content".equals(kind) && !CONTENT_OPS.contains(op)) {
+            log(e, "Blockiert: Seite/Content-Script wollte \"" + op + "\"");
+            if (cb > 0) err(e, reply, cb, "Not available in content scripts: " + op);
+            return;
+        }
         try {
             switch (op) {
                 case "hello":
@@ -991,7 +1034,7 @@ public class FoxExt {
                     break;
                 case "exec": {
                     KiwiPlugin.Tab t = kp.extTab(m.optInt("tabId", tabId));
-                    if (t == null) {
+                    if (t == null || t.incognito) {
                         err(e, reply, cb, "No tab with id");
                         break;
                     }
@@ -1138,8 +1181,24 @@ public class FoxExt {
         for (JavaScriptReplyProxy p : new ArrayList<>(e.tabProxy.values())) post(p, json);
     }
 
-    private void post(final JavaScriptReplyProxy p, final String json) {
+    private void post(final JavaScriptReplyProxy p, final String raw) {
         if (p == null) return;
+        Integer tid;
+        synchronized (tabOfProxy) {
+            tid = tabOfProxy.get(p);
+        }
+        String out = raw;
+        if (tid != null) {
+            try {
+                Ext e = exts.get(new JSONObject(raw).optString("x"));
+                String k = e == null ? null : e.tabKey.get(tid);
+                if (k == null) return;
+                out = "{\"k\":" + JSONObject.quote(k) + ",\"d\":" + raw + "}";
+            } catch (Throwable x) {
+                return;
+            }
+        }
+        final String json = out;
         Runnable r = () -> {
             try {
                 p.postMessage(json);

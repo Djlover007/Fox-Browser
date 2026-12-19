@@ -5,7 +5,9 @@
 function __foxExtApi(CFG) {
   'use strict';
   var G = (typeof globalThis !== 'undefined') ? globalThis : window;
-  var B = G.FoxExt;
+  // Content-Scripts reden ueber den beim Seitenstart versteckten Kanal; der Schluessel geht nie durch Seitenfunktionen
+  var CH = (CFG.ctx === 'content' && CFG.ch) ? G[CFG.ch] : null;
+  var B = CH ? null : G.FoxExt;
   var CTX = CFG.ctx;
   var ORIGIN = 'http://' + CFG.id + '.localhost/';
   var seq = 0;
@@ -14,6 +16,10 @@ function __foxExtApi(CFG) {
 
   // ------------------------------------------------------------ Bruecke
   function post(o) {
+    if (CH) {
+      try { CH.send(CFG.k, CFG.id, JSON.stringify(o)); } catch (e) { if (G.console) console.error('[FoxExt] Bruecke', e); }
+      return;
+    }
     o.k = CFG.k;
     o.x = CFG.id;
     try {
@@ -401,10 +407,8 @@ function __foxExtApi(CFG) {
   }
 
   // ------------------------------------------------------------ Nachrichten von Java
-  B.addEventListener('message', function (ev) {
-    var m;
-    try { m = JSON.parse(ev.data); } catch (e) { return; }
-    if (m.x !== CFG.id) return;
+  function onJava(m) {
+    if (!m || m.x !== CFG.id) return;
     if (m.cb) {
       var w = waits[m.cb];
       if (!w) return;
@@ -432,6 +436,13 @@ function __foxExtApi(CFG) {
       case 'actionClick': onClicked._fire(m.tab || {}); break;
       case 'pc': CFG.pc = m.pc || {}; break;
     }
+  }
+  if (CH) CH.reg(CFG.k, onJava);
+  else if (B) B.addEventListener('message', function (ev) {
+    var m;
+    try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (CTX === 'content') { if (!m || m.k !== CFG.k) return; m = m.d; }
+    onJava(m);
   });
 
   post({ op: 'hello', ctx: CTX });

@@ -197,6 +197,9 @@ public class KiwiPlugin extends Plugin {
         long size;
     }
 
+    // Versteckter Kanal fuer Content-Scripts von Erweiterungen (Name je App-Start zufaellig)
+    static final String EXT_CH = "__fx" + Long.toHexString(new java.security.SecureRandom().nextLong() & Long.MAX_VALUE);
+
     static class Tab {
         SwipeRefreshLayout holder;
         ScriptHandler startScript;
@@ -2054,6 +2057,13 @@ public class KiwiPlugin extends Plugin {
         StringBuilder sb = new StringBuilder();
         if (t != null && t.desktop) sb.append(DESK_JS);
         sb.append("(function(){var SITES=").append(sites.toString()).append(";");
+        // Erweiterungs-Bruecke vor der Seite sichern und verstecken (die Seite soll den Tab-Schluessel nicht abfangen koennen)
+        sb.append("try{if(typeof FoxExt!=='undefined'&&!window['" + EXT_CH + "']){var __xo=FoxExt,__xp=__xo.postMessage.bind(__xo),__xs=JSON.stringify,__xj=JSON.parse,__xr=Object.create(null),__xd=null;");
+        sb.append("try{__xd=Function.prototype.call.bind(Object.getOwnPropertyDescriptor(MessageEvent.prototype,'data').get)}catch(e){}");
+        sb.append("__xo.addEventListener('message',function(ev){try{var d=__xj(__xd?__xd(ev):ev.data),l=d&&typeof d.k==='string'&&__xr[d.k];if(l)for(var i=0;i<l.length;i++)try{l[i](d.d)}catch(e){}}catch(e){}});");
+        sb.append("Object.defineProperty(window,'" + EXT_CH + "',{value:Object.freeze({send:function(k,x,s){__xp(__xs({__proto__:null,k:String(k),x:String(x),p:String(s)}))},");
+        sb.append("reg:function(k,f){if(typeof k==='string'&&k&&typeof f==='function')(__xr[k]=__xr[k]||[]).push(f)}}),enumerable:false,configurable:false,writable:false});");
+        sb.append("try{delete window.FoxExt}catch(e){}}}catch(e){}");
         // Kompatibel-Modus: an dieser Seite (und in ihren Rahmen) nichts veraendern
         sb.append("function cmp(h){h=String(h||'').toLowerCase().replace(/^(www|m)\\./,'');while(h){var o=SITES[h];if(o&&o.cm)return true;var i=h.indexOf('.');if(i<0||h.indexOf('.',i+1)<0)return false;h=h.slice(i+1)}return false}");
         sb.append("var ht='';try{ht=window.top.location.hostname}catch(e){try{var ao=location.ancestorOrigins;if(ao&&ao.length)ht=new URL(ao[ao.length-1]).hostname}catch(x){}}");
@@ -2763,7 +2773,7 @@ public class KiwiPlugin extends Plugin {
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 FoxExt fx = FoxExt.inst;
                 if (fx != null) {
-                    WebResourceResponse er = fx.serve(r.getUrl());
+                    WebResourceResponse er = fx.serveTab(r.getUrl());
                     if (er != null) return er;
                 }
                 if (r.isForMainFrame() || t.compat || !siteFlag(t.url, "ab", adblock)) return null;
