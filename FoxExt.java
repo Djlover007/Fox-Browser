@@ -522,6 +522,21 @@ public class FoxExt {
 
     // ---------------------------------------------------------------- Popup als Blatt
 
+    String optionsPage(Ext e) {
+        String o = e.manifest.optString("options_page", "");
+        JSONObject ou = e.manifest.optJSONObject("options_ui");
+        if (o.isEmpty() && ou != null) o = ou.optString("page", "");
+        return o == null ? "" : o.replaceAll("^/+", "");
+    }
+
+    void openOptions(String id) {
+        Ext e = exts.get(id);
+        if (e == null || !e.enabled) return;
+        if (e.bg == null) start(e);
+        String o = optionsPage(e);
+        if (!o.isEmpty()) kp.extNewTab(origin(e) + o, true);
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     void openPopup(final String id) {
         final Ext e = exts.get(id);
@@ -1966,6 +1981,7 @@ public class FoxExt {
             o.put("on", e.enabled);
             o.put("running", e.bg != null);
             o.put("popup", !popupPage(e).isEmpty());
+            o.put("options", !optionsPage(e).isEmpty());
             o.put("pcHost", e.meta.optString("pcHost", ""));
             o.put("pcShift", e.meta.optInt("pcShift", 100));
             o.put("icon", icon(e));

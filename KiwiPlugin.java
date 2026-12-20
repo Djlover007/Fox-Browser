@@ -3894,6 +3894,15 @@ public class KiwiPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void extOptions(PluginCall call) {
+        final String id = call.getString("id", "");
+        ui(() -> {
+            if (FoxExt.inst != null) FoxExt.inst.openOptions(id);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
     public void extPc(PluginCall call) {
         final String id = call.getString("id", "");
         final String host = call.getString("host", "");

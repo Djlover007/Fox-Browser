@@ -2062,8 +2062,9 @@ document.addEventListener('click',async function(e){
     case 'copyurl':if(K&&T)K.copy({text:cleanU(T.url)}).then(function(){toast('Link kopiert.');});closeSheet();break;
     case 'settings':settingsSheet();break;
     case 'extlist':extSheet();break;
-    case 'extbtn':{var on=exts.filter(function(x){return x.on;});if(on.length===1&&on[0].popup){if(K)K.extPopup({id:on[0].id});}else extSheet();break;}
+    case 'extbtn':{var on=exts.filter(function(x){return x.on;});if(on.length===1){if(K)K.extPopup({id:on[0].id});}else extSheet();break;}
     case 'extopen':closeSheet();if(K)K.extPopup({id:b.dataset.k});break;
+    case 'extopt':closeSheet();if(K&&K.extOptions)K.extOptions({id:b.dataset.k});break;
     case 'exttog':break;
     case 'extmenu':if(K)K.extMenu({id:b.dataset.k,menu:u}).then(function(){toast('Ausgeführt.');setTimeout(extRefresh,600);});break;
     case 'extcmd':if(K)K.extCommand({id:b.dataset.k,name:u}).then(function(){toast('Ausgeführt.');setTimeout(extRefresh,600);});break;
@@ -2288,7 +2289,8 @@ function extSheet(){
       return '<div class="extcard"><div class="exthead">'+(x.icon?'<img alt="" src="'+x.icon+'">':'<span class="ph">'+ic('ext')+'</span>')+
         '<div><b>'+esc(x.name)+'</b><small>Version '+esc(x.version||'?')+' · '+(x.on?(x.running?'läuft':'startet …'):'aus')+(bd.text?' · Symbol: '+esc(bd.text):'')+(x.proxy?' · Proxy aktiv':'')+'</small></div>'+
         '<input type="checkbox" class="sw" id="exttog_'+x.id+'" data-k="'+x.id+'"'+(x.on?' checked':'')+' aria-label="An oder aus"></div>'+
-        (x.on&&x.popup?'<button class="btn pri wide" data-act="extopen" data-k="'+x.id+'">'+ic('ext')+' Öffnen</button>':'')+
+        (x.on?'<button class="btn pri wide" data-act="extopen" data-k="'+x.id+'">'+ic('ext')+(x.popup?' Öffnen':' Symbol antippen (wie in Chrome)')+'</button>':'')+
+        (x.on&&x.options?'<button class="btn wide" data-act="extopt" data-k="'+x.id+'">'+ic('gear')+' Einstellungen der Erweiterung</button>':'')+
         (x.on?menus.map(function(m){return '<button class="btn wide" data-act="extmenu" data-k="'+x.id+'" data-u="'+esc(m.id)+'">'+esc(m.title)+'</button>';}).join(''):'')+
         (x.on?(x.commands||[]).map(function(c){return '<button class="btn wide" data-act="extcmd" data-k="'+x.id+'" data-u="'+esc(c.name)+'">'+esc(c.desc||c.name)+'</button>';}).join(''):'')+
         (x.proxy&&!menus.length&&!(x.commands||[]).length?'<button class="btn wide" data-act="extproxyoff">Proxy sofort ausschalten</button>':'')+
