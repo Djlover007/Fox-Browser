@@ -628,7 +628,7 @@ function menuSheet(){
     b('offsave','offline','Offline speichern',false,!/^https?:/.test(cu))+b('offlist','offline','Offline-Seiten')+b('shot','shot','Ganze Seite als Bild',false,!cu)+
     b('media','play','Video-Steuerung',mediaOpen,!cu)+b('autorl','timer',T&&T.autoRl?'Neu laden alle '+rlLabel(T.autoRl):'Automatisch neu laden',!!(T&&T.autoRl),!cu)+b('src','code','Quelltext',false,!/^https?:/.test(cu))+
     b('addrfill','pin','Adresse einsetzen',false,!cu)+
-    b('pick','x','Element ausblenden',false,!/^https?:/.test(cu))+b('openwith','link','In anderer App öffnen',false,!/^https?:/.test(cu))+b('pageqr','qr','QR-Code der Seite',false,!/^https?:/.test(cu))+
+    (cwsId(cu)?b('cwsadd','ext','Zu Fox hinzufügen'):'')+b('pick','x','Element ausblenden',false,!/^https?:/.test(cu))+b('openwith','link','In anderer App öffnen',false,!/^https?:/.test(cu))+b('pageqr','qr','QR-Code der Seite',false,!/^https?:/.test(cu))+
     b('imgs','img','Alle Bilder der Seite',false,!cu)+b('colls','folder','Tab-Sammlungen')+b('newp2','mask','Tab im Profil 2')+
     b('qr','qr','QR-Code scannen')+b('pwgen','key','Passwort erzeugen')+b('uslist','code','Userscripts')+b('extlist','ext','Erweiterungen')+b('quit','power','Beenden')+
     '</div><button class="btn wide" data-act="settings">'+ic('gear')+' Einstellungen</button>');
@@ -2002,6 +2002,10 @@ document.addEventListener('click',async function(e){
     case 'imgsave':if(K&&imgList[i])K.saveImage({url:imgList[i]});toast('Wird gespeichert …');break;
     case 'imgall':{if(!K)break;var lim=Math.min(imgList.length,60);for(var q2=0;q2<lim;q2++){try{K.saveImage({url:imgList[q2]});}catch(x){}await new Promise(function(r){setTimeout(r,250);});}toast(lim+' Bilder werden in „Download“ gespeichert.');break;}
     case 'colls':collSheet();break;
+    case 'cwsadd':closeSheet();if(T&&cwsId(T.url))cwsAdd(cwsId(T.url));break;
+    case 'cwsgo':{var ctk=b.dataset.k;closeSheet();toast('Installiere …',20000);try{await K.cwsInstall({token:ctk});await extLoad();toast('Erweiterung installiert. Du findest sie unter Menü › Erweiterungen.',5000);}catch(x){toast('Installation fehlgeschlagen: '+errText(x),7000);}break;}
+    case 'cwsstore':closeSheetNoSync();await nav('https://chromewebstore.google.com/',true);break;
+    case 'cwslink':{var cl2=($('#cws_l').value||'').trim(),cid=/^[a-p]{32}$/.test(cl2)?cl2:cwsId(cl2);if(!cid){toast('Das ist kein Link zu einer Erweiterung im Chrome Web Store.');break;}closeSheet();cwsAdd(cid);break;}
     case 'collsave':{var cn=($('#coll_n').value||'').trim().slice(0,40)||('Sammlung '+new Date().toLocaleDateString('de-DE'));var cl=tabs.filter(function(x){return !x.incognito&&/^https?:/.test(x.url||'');}).map(function(x){return {url:x.url,title:x.title||''};});
       if(!cl.length){toast('Keine offenen Tabs zum Speichern.');break;}colls=colls.filter(function(c){return c.name!==cn;});colls.unshift({name:cn,t:Date.now(),tabs:cl.slice(0,100)});save('fk-coll',colls);collSheet();toast('„'+cn+'“ gespeichert ('+cl.length+' Tabs).');break;}
     case 'collopen':{var co=colls[i];if(!co)break;var first=null;co.tabs.forEach(function(c){var nt=mkTab({url:c.url,title:c.title,group:co.name});if(!first)first=nt;});closeSheetNoSync();tabsOpen=false;if(first)await selectTab(first);toast(co.tabs.length+' Tabs geöffnet, Gruppe „'+co.name+'“.');break;}
@@ -2189,7 +2193,7 @@ listen('tab',function(e){
   t.title=e.title||t.title;t.progress=e.progress;t.loading=!!e.loading;t.back=!!e.back;t.fwd=!!e.fwd;t.playing=!!e.playing;
   if(t===T)renderTop();
   if(!e.loading)saveTabs();
-  if(t===T&&!e.loading&&e.progress>=100&&t.url){setTimeout(function(){trOffer(t);},700);setTimeout(function(){blockCheck(t);},1500);}
+  if(t===T&&!e.loading&&e.progress>=100&&t.url){setTimeout(function(){trOffer(t);},700);setTimeout(function(){blockCheck(t);},1500);setTimeout(function(){cwsOffer(t);},900);}
 });
 listen('visit',function(e){
   var t=byN[e.id];if(!t||t.incognito)return;
@@ -2278,7 +2282,7 @@ function renderExtBtn(){
 }
 async function extRefresh(){await extLoad();if(sheetOpen&&$('#extsheet'))extSheet();}
 function extSheet(){
-  openSheet('<h3 id="extsheet">Erweiterungen</h3><p class="hint">Chrome-Erweiterungen (Manifest V3) als ZIP laden. Sie laufen hier ohne Chrome – nicht jede Funktion klappt auf dem Handy.</p>'+
+  openSheet('<h3 id="extsheet">Erweiterungen</h3><p class="hint">Chrome-Erweiterungen aus dem Chrome Web Store oder als ZIP laden. Sie laufen hier ohne Chrome – nicht jede Funktion klappt auf dem Handy.</p>'+
     exts.map(function(x){
       var bd=extBadge(x),menus=(x.menus||[]).filter(function(m){return m.visible!==false&&m.title&&(m.contexts||[]).some(function(c){return c==='action'||c==='all'||c==='browser_action';});});
       return '<div class="extcard"><div class="exthead">'+(x.icon?'<img alt="" src="'+x.icon+'">':'<span class="ph">'+ic('ext')+'</span>')+
@@ -2293,8 +2297,40 @@ function extSheet(){
         '<input type="text" class="exn" inputmode="numeric" id="extsh_'+x.id+'" value="'+(x.pcShift==null?100:x.pcShift)+'" aria-label="Port-Versatz"><button class="btn" data-act="extpcsave" data-k="'+x.id+'">OK</button></div></div>'+
         '<div class="extbtns"><button class="btn sm" data-act="extlog" data-k="'+x.id+'">Protokoll</button><button class="btn sm" data-act="extre" data-k="'+x.id+'">Neu starten</button><button class="btn sm" data-act="extdel" data-k="'+x.id+'">'+ic('trash')+' Entfernen</button></div></div>';
     }).join('')+
+    '<div class="srow"><b>Aus dem Chrome Web Store</b><small>Öffne eine Erweiterung im Web Store und tippe auf „Zu Fox hinzufügen“ (unten oder im Menü). Oder füge hier ihren Link ein.</small>'+
+    '<button class="btn wide" data-act="cwsstore">'+ic('globe')+' Chrome Web Store öffnen</button>'+
+    '<input type="text" id="cws_l" placeholder="Link aus dem Web Store" inputmode="url" autocapitalize="none" autocomplete="off" aria-label="Link aus dem Web Store"><button class="btn wide" data-act="cwslink">'+ic('plus')+' Installieren</button></div>'+
     '<div class="srow"><b>Erweiterung installieren</b><small>ZIP-Datei (oder .crx) der Erweiterung wählen. Ist sie schon installiert, wird sie aktualisiert – ihre Daten bleiben.</small><input type="file" id="ext_f" accept=".zip,.crx,application/zip,application/x-zip-compressed,application/octet-stream" aria-label="ZIP wählen"></div>');
 }
+/* Chrome Web Store: „Zu Fox hinzufügen“ */
+function cwsId(u){var m=String(u||'').match(/^https:\/\/(?:chromewebstore\.google\.com\/detail\/|chrome\.google\.com\/webstore\/detail\/)(?:[^\/?#]+\/)?([a-p]{32})(?=[\/?#]|$)/);return m?m[1]:'';}
+var CWS_P={tabs:'Tabs und ihre Adressen sehen',storage:'Eigene Daten speichern',unlimitedStorage:'Viel Speicher nutzen',cookies:'Cookies lesen und ändern',history:'Deinen Verlauf lesen und ändern',downloads:'Downloads starten und verwalten',
+  webRequest:'Netzwerk-Anfragen mitlesen',webRequestBlocking:'Netzwerk-Anfragen blockieren',declarativeNetRequest:'Netzwerk-Anfragen blockieren oder ändern',declarativeNetRequestWithHostAccess:'Netzwerk-Anfragen blockieren oder ändern',
+  proxy:'Deine Internet-Verbindung umleiten (Proxy)',clipboardRead:'Die Zwischenablage lesen',clipboardWrite:'In die Zwischenablage schreiben',notifications:'Benachrichtigungen zeigen',contextMenus:'Einträge im Menü',
+  scripting:'Code in Seiten ausführen',activeTab:'Die offene Seite, wenn du die Erweiterung antippst',nativeMessaging:'Mit Programmen auf dem Gerät reden',management:'Andere Erweiterungen verwalten',privacy:'Datenschutz-Einstellungen ändern',
+  bookmarks:'Lesezeichen lesen und ändern',geolocation:'Deinen Standort',identity:'Google-Anmeldung nutzen',alarms:'Zeitgesteuert laufen',offscreen:'Im Hintergrund arbeiten',sidePanel:'Seitenleiste',debugger:'Seiten komplett steuern (Debugger)',webNavigation:'Sehen, welche Seiten du öffnest'};
+var cwsBusy=false;
+async function cwsAdd(id){
+  if(!K||!K.cwsFetch){toast('Geht nur in der App.');return;}
+  if(cwsBusy)return;cwsBusy=true;toast('Lade die Erweiterung bei Google …',30000);
+  try{var r=await K.cwsFetch({id:id});}catch(e){cwsBusy=false;toast('Laden fehlgeschlagen: '+errText(e),7000);return;}
+  cwsBusy=false;$('#toast').classList.remove('on');
+  var all=false,hosts=[],ps=[];
+  (r.perms||[]).forEach(function(p){p=String(p);if(/^(<all_urls>|\*:\/\/\*\/\*|https?:\/\/\*\/\*)$/.test(p))all=true;else if(/:\/\//.test(p)){var h=p.replace(/^[^:]+:\/\//,'').replace(/\/.*$/,'');if(hosts.indexOf(h)<0)hosts.push(h);}else if(ps.indexOf(p)<0)ps.push(p);});
+  var lines=[];if(all)lines.push('<b>Alle Webseiten lesen und ändern</b>');else if(hosts.length)lines.push('Diese Seiten lesen und ändern: '+esc(hosts.slice(0,6).join(', '))+(hosts.length>6?' und '+(hosts.length-6)+' weitere':''));
+  ps.forEach(function(p){lines.push(esc(CWS_P[p]||p));});
+  var risky=all||ps.some(function(p){return /^(proxy|debugger|nativeMessaging|management|cookies|history|webRequestBlocking|clipboardRead)$/.test(p);});
+  var inst=exts.some(function(x){return x.name===r.name;});
+  openSheet('<h3>'+esc(r.name||'Erweiterung')+'</h3><p class="hint">Version '+esc(r.version||'?')+' · '+mb(r.size)+' · Manifest V'+(+r.mv||2)+(inst?' · schon installiert, wird aktualisiert':'')+'</p>'+
+    (r.desc?'<p class="hint">'+esc(String(r.desc).slice(0,300))+'</p>':'')+
+    '<p class="lbl">Die Erweiterung darf</p><div class="srow"><small>'+(lines.length?lines.join('<br>'):'Keine besonderen Rechte')+'</small></div>'+
+    (risky?'<p class="uswarn">Diese Rechte sind weitreichend. Installiere die Erweiterung nur, wenn du ihr vertraust.</p>':'')+
+    (+r.mv<3?'<p class="hint">Ältere Erweiterung (Manifest V2). Sie läuft in Fox vielleicht nur teilweise.</p>':'')+
+    '<p class="hint">Fox ist kein echtes Chrome: Nicht jede Funktion klappt auf dem Handy.</p>'+
+    '<button class="btn pri wide" data-act="cwsgo" data-k="'+esc(r.token)+'">'+ic('ext')+(inst?' Aktualisieren':' Zu Fox hinzufügen')+'</button><button class="btn wide" data-act="close">Abbrechen</button>');
+}
+function cwsOffer(t){var id=cwsId(t&&t.url);if(!id||t!==T||t.cwsU===t.url||sheetOpen||tabsOpen)return;t.cwsU=t.url;
+  toastAct('Diese Erweiterung in Fox installieren?','Zu Fox hinzufügen',function(){return cwsAdd(id);},15000);}
 function extInstallFile(f){
   if(!K||!K.extInstall){toast('Geht nur in der App.');return;}
   if(f.size>60*1024*1024){toast('Die Datei ist zu groß.');return;}

@@ -1363,6 +1363,19 @@ public class KiwiPlugin extends Plugin {
         }
     }
 
+    private static String chromeMajor() {
+        try {
+            android.content.pm.PackageInfo pi = WebView.getCurrentWebViewPackage();
+            if (pi != null && pi.versionName != null) {
+                java.util.regex.Matcher m = Pattern.compile("^(\\d+)").matcher(pi.versionName);
+                if (m.find()) return m.group(1);
+            }
+        } catch (Throwable e) {
+            // Standard
+        }
+        return "131";
+    }
+
     private static String chromeUa(String ua) {
         return ua.replace("; wv", "").replaceAll("Version/\\d+\\.\\d+ ", "");
     }
@@ -3661,6 +3674,177 @@ public class KiwiPlugin extends Plugin {
             JSObject o = new JSObject();
             o.put("list", FoxExt.inst == null ? new com.getcapacitor.JSArray() : FoxExt.inst.list(curId));
             call.resolve(o);
+        });
+    }
+
+    // ---- Chrome Web Store: Erweiterung direkt bei Google holen
+    private final Map<String, String> cwsPending = new HashMap<>();
+
+    private static boolean cwsHost(String h) {
+        if (h == null) return false;
+        h = h.toLowerCase(Locale.ROOT);
+        return h.equals("clients2.google.com") || h.equals("clients2.googleusercontent.com")
+            || h.endsWith(".gvt1.com") || h.equals("gvt1.com") || h.equals("update.googleapis.com");
+    }
+
+    /** CRX2/CRX3-Kopf abschneiden, die ZIP dahinter zurueckgeben. */
+    static byte[] crxToZip(byte[] b) throws Exception {
+        if (b.length > 16 && b[0] == 'C' && b[1] == 'r' && b[2] == '2' && b[3] == '4') {
+            java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            int ver = bb.getInt(4);
+            long off;
+            if (ver == 3) off = 12L + (bb.getInt(8) & 0xffffffffL);
+            else if (ver == 2) off = 16L + (bb.getInt(8) & 0xffffffffL) + (bb.getInt(12) & 0xffffffffL);
+            else throw new Exception("Unbekanntes CRX-Format");
+            if (off <= 0 || off >= b.length) throw new Exception("Defekte CRX-Datei");
+            b = java.util.Arrays.copyOfRange(b, (int) off, b.length);
+        }
+        if (b.length < 4 || b[0] != 'P' || b[1] != 'K') throw new Exception("Keine Erweiterung erhalten");
+        return b;
+    }
+
+    private static String cwsMsg(String v, Map<String, byte[]> files, String defLoc) {
+        if (v == null || !v.startsWith("__MSG_") || !v.endsWith("__")) return v;
+        String key = v.substring(6, v.length() - 2).toLowerCase(Locale.ROOT);
+        for (String loc : new String[]{"de", defLoc, "en", "en_US"}) {
+            if (loc == null || loc.isEmpty()) continue;
+            byte[] m = files.get("_locales/" + loc + "/messages.json");
+            if (m == null) continue;
+            try {
+                JSONObject j = new JSONObject(new String(m, "UTF-8").replaceFirst("^\uFEFF", ""));
+                java.util.Iterator<String> it = j.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    if (k.toLowerCase(Locale.ROOT).equals(key)) return j.getJSONObject(k).optString("message", v);
+                }
+            } catch (Throwable e) {
+                // naechste Sprache
+            }
+        }
+        return v;
+    }
+
+    @PluginMethod
+    public void cwsFetch(final PluginCall call) {
+        final String id = call.getString("id", "");
+        if (!id.matches("[a-p]{32}")) {
+            call.reject("Ungültige Erweiterungs-ID");
+            return;
+        }
+        net.execute(() -> {
+            HttpURLConnection c = null;
+            try {
+                String u = "https://clients2.google.com/service/update2/crx?response=redirect&os=android&arch=arm64&os_arch=arm64"
+                    + "&prod=chromecrx&prodchannel=&prodversion=" + chromeMajor() + ".0.0.0&acceptformat=crx2,crx3&x=id%3D" + id + "%26uc";
+                byte[] body = null;
+                for (int hop = 0; hop < 6; hop++) {
+                    URL url = new URL(u);
+                    if (!"https".equals(url.getProtocol()) || !cwsHost(url.getHost())) throw new Exception("Unerwartete Download-Adresse");
+                    c = (HttpURLConnection) url.openConnection();
+                    c.setInstanceFollowRedirects(false);
+                    c.setConnectTimeout(20000);
+                    c.setReadTimeout(60000);
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chromeMajor() + ".0.0.0 Mobile Safari/537.36");
+                    int st = c.getResponseCode();
+                    if (st >= 300 && st < 400) {
+                        String loc = c.getHeaderField("Location");
+                        c.disconnect();
+                        if (loc == null) throw new Exception("Weiterleitung ohne Ziel");
+                        u = new URL(url, loc).toString();
+                        continue;
+                    }
+                    if (st == 204 || st == 404) throw new Exception("Google liefert diese Erweiterung nicht aus (vielleicht nur für bestimmte Länder oder kostenpflichtig)");
+                    if (st != 200) throw new Exception("Fehler " + st + " beim Laden");
+                    long len = c.getContentLengthLong();
+                    if (len > 60L * 1024 * 1024) throw new Exception("Die Erweiterung ist zu groß");
+                    try (InputStream in = c.getInputStream(); ByteArrayOutputStream bo = new ByteArrayOutputStream()) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            bo.write(buf, 0, n);
+                            if (bo.size() > 60 * 1024 * 1024) throw new Exception("Die Erweiterung ist zu groß");
+                        }
+                        body = bo.toByteArray();
+                    }
+                    break;
+                }
+                if (body == null) throw new Exception("Zu viele Weiterleitungen");
+                byte[] zip = crxToZip(body);
+                // manifest.json und Sprachdateien lesen (nur fuer die Anzeige vor der Installation)
+                Map<String, byte[]> files = new HashMap<>();
+                try (java.util.zip.ZipInputStream zi = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip))) {
+                    java.util.zip.ZipEntry e;
+                    int cnt = 0;
+                    while ((e = zi.getNextEntry()) != null && cnt++ < 4000) {
+                        String nm = e.getName();
+                        if (!(nm.equals("manifest.json") || (nm.startsWith("_locales/") && nm.endsWith("/messages.json")))) continue;
+                        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = zi.read(buf)) > 0) {
+                            bo.write(buf, 0, n);
+                            if (bo.size() > 2_000_000) break;
+                        }
+                        files.put(nm, bo.toByteArray());
+                    }
+                }
+                byte[] mf = files.get("manifest.json");
+                if (mf == null) throw new Exception("Keine manifest.json – das ist keine Erweiterung");
+                JSONObject m = new JSONObject(new String(mf, "UTF-8").replaceFirst("^\uFEFF", ""));
+                String defLoc = m.optString("default_locale", "");
+                String token = UUID.randomUUID().toString();
+                synchronized (cwsPending) {
+                    cwsPending.clear();
+                    cwsPending.put(token, Base64.encodeToString(zip, Base64.NO_WRAP));
+                }
+                JSObject o = new JSObject();
+                o.put("token", token);
+                o.put("name", cwsMsg(m.optString("name", id), files, defLoc));
+                o.put("desc", cwsMsg(m.optString("description", ""), files, defLoc));
+                o.put("version", m.optString("version", ""));
+                o.put("mv", m.optInt("manifest_version", 2));
+                o.put("size", zip.length);
+                JSArray perms = new JSArray();
+                JSONArray p1 = m.optJSONArray("permissions");
+                JSONArray p2 = m.optJSONArray("host_permissions");
+                JSONArray p3 = m.optJSONArray("optional_permissions");
+                for (JSONArray pa : new JSONArray[]{p1, p2}) if (pa != null) for (int i = 0; i < pa.length() && i < 80; i++) perms.put(pa.optString(i));
+                JSONArray cs = m.optJSONArray("content_scripts");
+                if (cs != null) for (int i = 0; i < cs.length() && i < 20; i++) {
+                    JSONArray mt = cs.optJSONObject(i) == null ? null : cs.optJSONObject(i).optJSONArray("matches");
+                    if (mt != null) for (int j = 0; j < mt.length() && j < 20; j++) perms.put(mt.optString(j));
+                }
+                o.put("perms", perms);
+                o.put("optional", p3 == null ? 0 : p3.length());
+                call.resolve(o);
+            } catch (Throwable e) {
+                if (c != null) c.disconnect();
+                call.reject(String.valueOf(e.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cwsInstall(final PluginCall call) {
+        final String token = call.getString("token", "");
+        final String b64;
+        synchronized (cwsPending) {
+            b64 = cwsPending.remove(token);
+        }
+        if (b64 == null) {
+            call.reject("Abgelaufen, bitte noch einmal tippen");
+            return;
+        }
+        ui(() -> {
+            try {
+                if (FoxExt.inst == null) throw new Exception("Erweiterungen nicht verfügbar");
+                JSObject o = new JSObject();
+                o.put("id", FoxExt.inst.install(b64));
+                call.resolve(o);
+            } catch (Throwable e) {
+                log("Erweiterung nicht installiert: " + e);
+                call.reject(String.valueOf(e.getMessage()));
+            }
         });
     }
 
