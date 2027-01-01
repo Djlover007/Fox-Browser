@@ -495,7 +495,9 @@ function sleepCheck(force){
 }
 setInterval(function(){sleepCheck(false);},60000);
 function lockShown(){return !!T&&!!T.incognito&&incLocked&&!tabsOpen&&!editing;}
-function nativeWanted(){return !!T&&!isBlank(T)&&!tabsOpen&&!editing&&!sheetOpen&&!readerOpen&&!lockShown();}
+/* Die Lizenzabfrage liegt in der Oberfläche: Solange sie offen ist, muss die Webseite darüber weg */
+function lizenzOffen(){return !!document.getElementById('fox-lizenz');}
+function nativeWanted(){return !lizenzOffen()&&!!T&&!isBlank(T)&&!tabsOpen&&!editing&&!sheetOpen&&!readerOpen&&!lockShown();}
 var syncBusy=false,syncAgain=false;
 async function syncNative(){
   if(!K)return;
@@ -517,6 +519,7 @@ async function syncNative(){
   }finally{syncBusy=false;}
   updatePages();
 }
+new MutationObserver(function(){if(lizenzOffen()===shown)syncNative();}).observe(document.body,{childList:true});
 function updatePages(){
   $('#newtab').hidden=!(T&&isBlank(T))||tabsOpen||editing||lockShown();
   $('#reader').hidden=!readerOpen||tabsOpen||editing||lockShown();
